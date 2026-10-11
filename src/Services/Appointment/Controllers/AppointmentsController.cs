@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using LandaDoc.Appointment.Services;
 using LandaDoc.Shared.DTOs;
+using LandaDoc.Shared.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -40,13 +41,14 @@ public class AppointmentsController(IAppointmentService appointments, ILogger<Ap
         };
     }
 
+    // A doctor's assistant gets their doctor's appointments
     [HttpGet("mine")]
     [Authorize]
     public async Task<IActionResult> GetMine()
     {
-        var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        var role = User.FindFirstValue(ClaimTypes.Role)!;
-        var mine = await appointments.GetMineAsync(callerId, role);
+        var mine = User.IsInRole(DoctorAssistants.Role)
+            ? await appointments.GetMineAsync(DoctorAssistants.DoctorIdOf(User), "Doctor")
+            : await appointments.GetMineAsync(Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!), User.FindFirstValue(ClaimTypes.Role)!);
         return Ok(mine.Select(MapToDto));
     }
 
@@ -60,9 +62,12 @@ public class AppointmentsController(IAppointmentService appointments, ILogger<Ap
         var appt = await appointments.GetByIdAsync(id);
         if (appt is null) return NotFound();
 
-        // Only the people involved: the patient, their doctor, or the family member who booked it
+        // Only the people involved: the patient, their doctor (or the doctor's assistant), or the
+        // family member who booked it
         var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        if (callerId != appt.PatientId && callerId != appt.DoctorId && callerId != appt.BookedByUserId)
+        var assistantsDoctor = User.IsInRole(DoctorAssistants.Role) ? DoctorAssistants.DoctorIdOf(User) : (Guid?)null;
+        if (callerId != appt.PatientId && callerId != appt.DoctorId && callerId != appt.BookedByUserId
+            && assistantsDoctor != appt.DoctorId)
             return Forbid();
 
         return Ok(MapToDto(appt));

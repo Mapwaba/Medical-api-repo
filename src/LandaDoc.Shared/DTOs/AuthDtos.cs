@@ -37,6 +37,15 @@ string? Phone,
 [StringLength(20)] string? PostalCode = null
 );
 
+// A doctor adds an assistant (see LandaDoc.Shared.Security.DoctorAssistants) with a first password
+public record CreateAssistantRequest(
+[Required, EmailAddress] string Email,
+[Required, MinLength(8), MaxLength(100)] string Password,
+[Required, StringLength(100)] string FirstName,
+[Required, StringLength(100)] string LastName,
+[StringLength(30)] string? Phone
+);
+
 public record AuthResponse(string Token, string RefreshToken, UserDto User);
 public record UserDto(
 Guid Id, string Email, string Role,

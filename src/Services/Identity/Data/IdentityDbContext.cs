@@ -38,10 +38,12 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
                 .HasDefaultValue(true);
             e.Property(x => x.IsApproved).HasColumnName("is_approved")
                 .HasDefaultValue(true);
+            e.Property(x => x.DoctorId).HasColumnName("doctor_id");
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
 
             e.HasIndex(x => x.Email).IsUnique();
+            e.HasIndex(x => x.DoctorId);
         });
 
         // ── RefreshToken ─────────────────────────────────────────────────

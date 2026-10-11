@@ -1,6 +1,7 @@
 namespace LandaDoc.Shared.Models;
 
-public enum UserRole { Patient, Doctor, Admin }
+// Assistant: works for one doctor (their appointments, schedule and payments) — see DoctorAssistants
+public enum UserRole { Patient, Doctor, Admin, Assistant }
 public enum AppointmentStatus { Pending, Confirmed, Completed, Cancelled, Rescheduled }
 public enum PaymentStatus { Pending, Completed, Refunded, Failed }
 public enum PaymentProvider { Stripe, MokoAfrika, Insurance }

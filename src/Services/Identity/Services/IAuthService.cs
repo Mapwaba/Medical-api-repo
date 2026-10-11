@@ -22,6 +22,9 @@ public enum AuthResultStatus
 
 public record AuthResult(AuthResultStatus Status, AuthResponse? Response = null, IReadOnlyList<PasswordRule>? FailedRules = null);
 
+// User is the new assistant's account on success; FailedRules as in AuthResult
+public record AssistantResult(AuthResultStatus Status, UserDto? User = null, IReadOnlyList<PasswordRule>? FailedRules = null);
+
 public interface IAuthService
 {
     Task<AuthResult> LoginAsync(LoginRequest req);
@@ -36,4 +39,8 @@ public interface IAuthService
     Task<AuthResult> ChangePasswordAsync(Guid userId, ChangePasswordRequest req);
     Task<List<UserDto>> GetUsersAsync(UserRole? role);
     Task<UserCountsDto> GetUserCountsAsync();
+    // A doctor's assistants (see LandaDoc.Shared.Security.DoctorAssistants)
+    Task<List<UserDto>> GetAssistantsAsync(Guid doctorId);
+    Task<AssistantResult> CreateAssistantAsync(Guid doctorId, CreateAssistantRequest req);
+    Task<bool> RemoveAssistantAsync(Guid doctorId, Guid assistantId);
 }

@@ -21,6 +21,8 @@ public string? PostalCode { get; set; }
 public string? IdNumber { get; set; }
 public bool IsActive { get; set; } = true;
 public bool IsApproved { get; set; } = true; // false for new doctors
+// For an assistant (UserRole.Assistant): the doctor they work for
+public Guid? DoctorId { get; set; }
 public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
 public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;

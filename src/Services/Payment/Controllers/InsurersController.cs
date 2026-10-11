@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using LandaDoc.Payment.Data;
 using LandaDoc.Shared.DTOs;
+using LandaDoc.Shared.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -112,12 +113,13 @@ public class InsurersController(PaymentDbContext db, ILogger<InsurersController>
         return NoContent();
     }
 
-    // The insurers the calling doctor takes (all of them until they choose)
+    // The insurers the calling doctor takes (all of them until they choose); an assistant sees
+    // their doctor's choice but can't change it
     [HttpGet("doctor/me")]
-    [Authorize(Roles = "Doctor")]
+    [Authorize(Roles = DoctorAssistants.DoctorAndAssistant)]
     public async Task<IActionResult> GetMyChoice()
     {
-        var choice = await db.DoctorInsurerChoices.FindAsync(DoctorId());
+        var choice = await db.DoctorInsurerChoices.FindAsync(DoctorAssistants.DoctorIdOf(User));
         return Ok(choice is null ? new AcceptedInsurersDto(true, []) : new AcceptedInsurersDto(false, choice.InsurerIds));
     }
 

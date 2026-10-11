@@ -7,6 +7,7 @@ using LandaDoc.Shared.DTOs;
 using LandaDoc.Shared.Events;
 using LandaDoc.Shared.Models;
 using MassTransit;
+using LandaDoc.Shared.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -368,12 +369,13 @@ public class PaymentsController(
         return Ok(MapToDto(payment));
     }
 
-    // Every payment for the calling doctor's appointments, newest first (Doctor app's Payments page)
+    // Every payment for the calling doctor's appointments, newest first (Doctor app's Payments page);
+    // a doctor's assistant sees their doctor's
     [HttpGet("doctor/me")]
-    [Authorize(Roles = "Doctor")]
+    [Authorize(Roles = DoctorAssistants.DoctorAndAssistant)]
     public async Task<IActionResult> GetMineAsDoctor()
     {
-        var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        var callerId = DoctorAssistants.DoctorIdOf(User);
         var payments = await db.Payments
             .Where(p => p.DoctorId == callerId)
             .OrderByDescending(p => p.CreatedAt)

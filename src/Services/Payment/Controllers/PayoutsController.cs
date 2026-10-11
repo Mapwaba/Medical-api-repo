@@ -5,6 +5,7 @@ using LandaDoc.Shared.DTOs;
 using LandaDoc.Shared.Events;
 using LandaDoc.Shared.Models;
 using MassTransit;
+using LandaDoc.Shared.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -20,9 +21,10 @@ public class PayoutsController(PaymentDbContext db, DoctorBalances balances, IPu
 {
     // ── Doctor ──────────────────────────────────────────────────────
 
+    // Also for the doctor's assistant (read only: the payout account is the doctor's to change)
     [HttpGet("me")]
-    [Authorize(Roles = "Doctor")]
-    public Task<IActionResult> GetMine() => SummaryAsync(CallerId());
+    [Authorize(Roles = DoctorAssistants.DoctorAndAssistant)]
+    public Task<IActionResult> GetMine() => SummaryAsync(DoctorAssistants.DoctorIdOf(User));
 
     [HttpPut("me/account")]
     [Authorize(Roles = "Doctor")]

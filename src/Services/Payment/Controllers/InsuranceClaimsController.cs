@@ -4,6 +4,7 @@ using LandaDoc.Shared.DTOs;
 using LandaDoc.Shared.Events;
 using LandaDoc.Shared.Models;
 using MassTransit;
+using LandaDoc.Shared.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -17,12 +18,13 @@ namespace LandaDoc.Payment.Controllers;
 [Route("api/insurance-claims")]
 public class InsuranceClaimsController(PaymentDbContext db, IPublishEndpoint bus, ILogger<InsuranceClaimsController> log) : ControllerBase
 {
-    // Every claim on the calling doctor's appointments, newest first
+    // Every claim on the calling doctor's appointments, newest first (an assistant sees their
+    // doctor's, but only the doctor answers them)
     [HttpGet("doctor/me")]
-    [Authorize(Roles = "Doctor")]
+    [Authorize(Roles = DoctorAssistants.DoctorAndAssistant)]
     public async Task<IActionResult> GetMineAsDoctor()
     {
-        var callerId = CallerId();
+        var callerId = DoctorAssistants.DoctorIdOf(User);
         var claims = await db.InsuranceClaims
             .Where(c => c.DoctorId == callerId)
             .OrderByDescending(c => c.CreatedAt)

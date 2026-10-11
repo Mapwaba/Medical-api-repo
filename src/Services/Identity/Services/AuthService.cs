@@ -21,7 +21,7 @@ public class AuthService(
         var user = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == email);
         if (user is null || !hasher.Verify(req.Password, user.PasswordHash))
             return new AuthResult(AuthResultStatus.InvalidCredentials);
-        if (!user.IsActive)
+        if (!user.IsActive || !await AssistantsDoctorIsActiveAsync(user))
             return new AuthResult(AuthResultStatus.AccountInactive);
         // Pending-approval doctors can still log in — they need to reach /me and
         // /api/doctors/me to build their profile and check status while waiting.
@@ -39,7 +39,7 @@ public class AuthService(
             .FirstOrDefaultAsync(r => r.TokenHash == hash
                 && !r.IsRevoked
                 && r.ExpiresAt > DateTime.UtcNow);
-        if (stored is null)
+        if (stored is null || !stored.User.IsActive || !await AssistantsDoctorIsActiveAsync(stored.User))
             return new AuthResult(AuthResultStatus.InvalidRefreshToken);
 
         // Rotate: revoke old, issue new
@@ -216,8 +216,8 @@ public class AuthService(
         if (user is null || !hasher.Verify(req.CurrentPassword, user.PasswordHash))
             return new AuthResult(AuthResultStatus.InvalidCredentials);
 
-        // Doctors' passwords follow the stricter policy
-        if (user.Role == UserRole.Doctor)
+        // Doctors' (and their assistants') passwords follow the stricter policy
+        if (user.Role is UserRole.Doctor or UserRole.Assistant)
         {
             var weak = PasswordPolicy.Check(req.NewPassword, user.FirstName, user.LastName, user.Email);
             if (weak.Count > 0) return new AuthResult(AuthResultStatus.WeakPassword, FailedRules: weak);
@@ -236,9 +236,78 @@ public class AuthService(
         return new AuthResult(AuthResultStatus.Success, response);
     }
 
+    // An assistant can only sign in while the doctor they work for has an active account
+    private async Task<bool> AssistantsDoctorIsActiveAsync(User user) =>
+        user.Role != UserRole.Assistant
+        || await db.Users.AnyAsync(d => d.Id == user.DoctorId && d.Role == UserRole.Doctor && d.IsActive);
+
+    // ── A doctor's assistants ───────────────────────────────────────────
+
+    public async Task<List<UserDto>> GetAssistantsAsync(Guid doctorId)
+    {
+        var assistants = await db.Users
+            .Where(u => u.Role == UserRole.Assistant && u.DoctorId == doctorId)
+            .OrderBy(u => u.LastName).ThenBy(u => u.FirstName)
+            .ToListAsync();
+        return assistants.Select(MapToDto).ToList();
+    }
+
+    // The doctor chooses the first password and gives it to the assistant, who can change it later
+    public async Task<AssistantResult> CreateAssistantAsync(Guid doctorId, CreateAssistantRequest req)
+    {
+        var weak = PasswordPolicy.Check(req.Password, req.FirstName, req.LastName, req.Email);
+        if (weak.Count > 0) return new AssistantResult(AuthResultStatus.WeakPassword, FailedRules: weak);
+
+        // Email and phone are unique across all accounts; the same name may work for two doctors
+        var conflict = await AccountUniqueness.FindConflictAsync(db, req.Email, req.Phone, null, null, UserRole.Assistant);
+        if (conflict is not null) return new AssistantResult(conflict.Value);
+
+        var doctor = await db.Users.FirstAsync(u => u.Id == doctorId);
+        var user = new User
+        {
+            Email = req.Email.Trim(),
+            PasswordHash = hasher.Hash(req.Password),
+            Role = UserRole.Assistant,
+            DoctorId = doctorId,
+            FirstName = req.FirstName.Trim(),
+            LastName = req.LastName.Trim(),
+            Phone = string.IsNullOrWhiteSpace(req.Phone) ? null : req.Phone.Trim(),
+            Country = doctor.Country, // works where the doctor works
+            IsActive = true,
+            IsApproved = true
+        };
+        db.Users.Add(user);
+        await db.SaveChangesAsync();
+
+        await bus.Publish(new UserRegisteredEvent(
+            UserId: user.Id,
+            Email: user.Email,
+            Role: user.Role.ToString(),
+            FirstName: user.FirstName ?? "",
+            LastName: user.LastName ?? "",
+            Phone: user.Phone,
+            OccurredAt: DateTime.UtcNow
+        ));
+
+        return new AssistantResult(AuthResultStatus.Success, MapToDto(user));
+    }
+
+    // Deletes the assistant's account (their sessions end with it). False when it isn't one of
+    // this doctor's assistants.
+    public async Task<bool> RemoveAssistantAsync(Guid doctorId, Guid assistantId)
+    {
+        var assistant = await db.Users.FirstOrDefaultAsync(u =>
+            u.Id == assistantId && u.Role == UserRole.Assistant && u.DoctorId == doctorId);
+        if (assistant is null) return false;
+
+        db.Users.Remove(assistant);
+        await db.SaveChangesAsync();
+        return true;
+    }
+
     private async Task<AuthResponse> IssueTokensAsync(User user, bool includeProfile)
     {
-        var accessToken = tokens.GenerateAccessToken(user.Id, user.Email, user.Role.ToString(), user.Country);
+        var accessToken = tokens.GenerateAccessToken(user.Id, user.Email, user.Role.ToString(), user.Country, user.DoctorId);
         var refreshToken = tokens.GenerateRefreshToken();
 
         db.RefreshTokens.Add(new RefreshToken
