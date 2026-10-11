@@ -12,7 +12,8 @@ public class PaymentFailedConsumer(AppointmentDbContext db, ILogger<PaymentFaile
     {
         var appt = await db.Appointments
             .FirstOrDefaultAsync(a => a.Id == context.Message.AppointmentId);
-        if (appt is null) return;
+        // A failed prompt can't undo a visit that was paid another way or already happened
+        if (appt is null || appt.Status is AppointmentStatus.Confirmed or AppointmentStatus.Completed or AppointmentStatus.Cancelled) return;
 
         appt.Status = AppointmentStatus.Cancelled;
         appt.UpdatedAt = DateTime.UtcNow;

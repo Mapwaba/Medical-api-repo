@@ -17,15 +17,27 @@ public class MokoAfrikaClient(HttpClient http, IOptions<MokoAfrikaOptions> optio
 {
     private readonly MokoAfrikaOptions _options = options.Value;
 
-    public async Task<MokoDebitResult> InitiateDebitAsync(
+    public Task<MokoDebitResult> InitiateDebitAsync(
         string reference, decimal amount, string phoneNumber, MobileMoneyOperator operatorMethod,
+        string firstName, string lastName, string email, string callbackUrl) =>
+        SendAsync("debit", reference, amount, phoneNumber, operatorMethod, firstName, lastName, email, callbackUrl);
+
+    // Same request as a debit with action "credit" (FreshPay's PayDRC document): the money leaves
+    // LandaDoc's credit wallet for that operator, so it fails when that wallet is short
+    public Task<MokoDebitResult> InitiateCreditAsync(
+        string reference, decimal amount, string phoneNumber, MobileMoneyOperator operatorMethod,
+        string firstName, string lastName, string email, string callbackUrl) =>
+        SendAsync("credit", reference, amount, phoneNumber, operatorMethod, firstName, lastName, email, callbackUrl);
+
+    private async Task<MokoDebitResult> SendAsync(
+        string action, string reference, decimal amount, string phoneNumber, MobileMoneyOperator operatorMethod,
         string firstName, string lastName, string email, string callbackUrl)
     {
         var payload = new Dictionary<string, string?>
         {
             ["merchant_id"] = _options.MerchantId,
             ["merchant_secrete"] = _options.MerchantSecret,
-            ["action"] = "debit",
+            ["action"] = action,
             ["method"] = MethodName(operatorMethod),
             ["amount"] = amount.ToString("0.##", CultureInfo.InvariantCulture),
             ["currency"] = "USD",

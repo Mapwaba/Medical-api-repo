@@ -16,4 +16,7 @@ public class AppointmentPendingProjection
     // bookings made before this was recorded) and the patient's name, for the booker's messages
     public Guid? BookedByUserId { get; set; }
     public string? PatientName { get; set; }
+    // Covered by an approved insurance claim (from PaymentCompletedEvent): a cancellation then
+    // means "your insurer won't be billed", not a refund
+    public bool PaidByInsurance { get; set; }
 }

@@ -13,9 +13,42 @@ public class PaymentDbContext(DbContextOptions<PaymentDbContext> options)
     public DbSet<Models.DoctorPayoutAccount> DoctorPayoutAccounts => Set<Models.DoctorPayoutAccount>();
     public DbSet<Models.DoctorPayout> DoctorPayouts => Set<Models.DoctorPayout>();
     public DbSet<Models.MobileMoneyAttempt> MobileMoneyAttempts => Set<Models.MobileMoneyAttempt>();
+    public DbSet<Models.Refund> Refunds => Set<Models.Refund>();
 
     protected override void OnModelCreating(ModelBuilder mb)
     {
+        // Cancellation refunds, until the money is on its way back (one per appointment)
+        mb.Entity<Models.Refund>(e =>
+        {
+            e.ToTable("refunds");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id");
+            e.Property(x => x.AppointmentId).HasColumnName("appointment_id");
+            e.Property(x => x.DoctorId).HasColumnName("doctor_id");
+            e.Property(x => x.PatientId).HasColumnName("patient_id");
+            e.Property(x => x.PaymentRowId).HasColumnName("payment_row_id");
+            e.Property(x => x.Amount).HasColumnName("amount").HasPrecision(10, 2);
+            e.Property(x => x.PaidAmount).HasColumnName("paid_amount").HasPrecision(10, 2);
+            e.Property(x => x.Percent).HasColumnName("percent");
+            e.Property(x => x.Provider).HasColumnName("provider").HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.PhoneNumber).HasColumnName("phone_number").HasMaxLength(30);
+            e.Property(x => x.Operator).HasColumnName("operator").HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.PayerName).HasColumnName("payer_name").HasMaxLength(120);
+            e.Property(x => x.Reference).HasColumnName("reference").HasMaxLength(100);
+            e.Property(x => x.ProviderRef).HasColumnName("provider_ref").HasMaxLength(100);
+            e.Property(x => x.Note).HasColumnName("note").HasMaxLength(300);
+            e.Property(x => x.CompletedByAdminId).HasColumnName("completed_by_admin_id");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.LastCheckedAt).HasColumnName("last_checked_at");
+            e.Property(x => x.CompletedAt).HasColumnName("completed_at");
+
+            // MassTransit redelivers: one refund per appointment
+            e.HasIndex(x => x.AppointmentId).IsUnique();
+            e.HasIndex(x => x.Reference).IsUnique().HasFilter("reference IS NOT NULL");
+            e.HasIndex(x => x.Status);
+        });
+
         // Mobile money prompts sent to FreshPay, until their outcome is recorded in the ledger
         mb.Entity<Models.MobileMoneyAttempt>(e =>
         {
@@ -26,6 +59,8 @@ public class PaymentDbContext(DbContextOptions<PaymentDbContext> options)
             e.Property(x => x.Reference).HasColumnName("reference").HasMaxLength(80);
             e.Property(x => x.ProviderTransactionId).HasColumnName("provider_transaction_id").HasMaxLength(80);
             e.Property(x => x.Operator).HasColumnName("operator").HasConversion<string>();
+            e.Property(x => x.PhoneNumber).HasColumnName("phone_number").HasMaxLength(30);
+            e.Property(x => x.PayerName).HasColumnName("payer_name").HasMaxLength(120);
             e.Property(x => x.Amount).HasColumnName("amount").HasPrecision(10, 2);
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.Property(x => x.LastCheckedAt).HasColumnName("last_checked_at");

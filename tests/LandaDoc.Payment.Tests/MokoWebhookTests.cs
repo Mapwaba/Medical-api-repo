@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using LandaDoc.Payment.Controllers;
 using LandaDoc.Payment.Data;
 using LandaDoc.Payment.Models;
@@ -22,16 +22,19 @@ public class MokoWebhookTests
     private readonly IPublishEndpoint _bus = Substitute.For<IPublishEndpoint>();
     private readonly IMokoAfrikaClient _moko = Substitute.For<IMokoAfrikaClient>();
 
+    private CancellationRefunds Refunds => new(_db, _moko, Substitute.For<IStripeRefunds>(), _bus,
+        new ConfigurationBuilder().Build(), NullLogger<CancellationRefunds>.Instance);
+
     private async Task<IActionResult> PostAsync(string body, string? signature = null)
     {
         var http = new DefaultHttpContext();
         http.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(body));
         if (signature is not null) http.Request.Headers["X-Signature"] = signature;
-        var controller = new PaymentsController(_db, new ConfigurationBuilder().Build(), _bus, _moko, NullLogger<PaymentsController>.Instance)
+        var controller = new PaymentsController(_db, new ConfigurationBuilder().Build(), _bus, _moko, Refunds, NullLogger<PaymentsController>.Instance)
         {
             ControllerContext = new ControllerContext { HttpContext = http },
         };
-        return await controller.MokoWebhook(new MobileMoneySettlement(_db, _bus, NullLogger<MobileMoneySettlement>.Instance), CancellationToken.None);
+        return await controller.MokoWebhook(new MobileMoneySettlement(_db, _bus, Refunds, NullLogger<MobileMoneySettlement>.Instance), CancellationToken.None);
     }
 
     private string PendingPrompt()

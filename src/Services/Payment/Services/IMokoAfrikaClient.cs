@@ -20,6 +20,13 @@ public interface IMokoAfrikaClient
         string reference, decimal amount, string phoneNumber, MobileMoneyOperator operatorMethod,
         string firstName, string lastName, string email, string callbackUrl);
 
+    // Sends money to a customer's phone (FreshPay's "credit" action, the reverse of a debit):
+    // used to refund a cancelled appointment to the number that paid. The outcome arrives like a
+    // debit's, by callback or verify, under the same reference.
+    Task<MokoDebitResult> InitiateCreditAsync(
+        string reference, decimal amount, string phoneNumber, MobileMoneyOperator operatorMethod,
+        string firstName, string lastName, string email, string callbackUrl);
+
     // Asks FreshPay where a transaction stands, by our reference or FreshPay's "PD…" id.
     // Used to trust plain (unsigned) callbacks and by the reconciliation job.
     Task<MokoVerifyResult> VerifyAsync(string reference, CancellationToken ct = default);

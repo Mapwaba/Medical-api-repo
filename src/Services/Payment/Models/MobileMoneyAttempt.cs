@@ -13,6 +13,10 @@ public class MobileMoneyAttempt
     public string Reference { get; set; } = "";  // ours, sent to FreshPay: "<payment id N>_<guid N>"
     public string? ProviderTransactionId { get; set; } // FreshPay's "PD…" id from its first reply
     public MobileMoneyOperator Operator { get; set; }
+    // The number prompted and the payer's name as typed at checkout: a cancellation refund goes
+    // back to that number (null for prompts sent before this was recorded)
+    public string? PhoneNumber { get; set; }
+    public string? PayerName { get; set; }
     public decimal Amount { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? LastCheckedAt { get; set; } // last time the reconciliation job asked FreshPay

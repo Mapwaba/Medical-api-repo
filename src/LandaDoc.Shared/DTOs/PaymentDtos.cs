@@ -84,6 +84,20 @@ public record RecordPayoutRequest(
     [StringLength(100)] string? Reference,
     [StringLength(300)] string? Note);
 
+// ── Cancellation refunds ────────────────────────────────────────────
+// Money going back to a patient after a cancellation (see CancellationPolicy). Card refunds go
+// through Stripe and mobile money ones through FreshPay automatically; when FreshPay can't do it
+// the refund waits as ToSendByHand for an admin to send and mark as sent.
+public record RefundDto(
+    Guid Id, Guid AppointmentId, Guid DoctorId, Guid PatientId,
+    decimal Amount, decimal PaidAmount, int Percent, PaymentProvider Provider, RefundStatus Status,
+    string? PhoneNumber, MobileMoneyOperator? Operator, string? PayerName,
+    string? ProviderRef, string? Note, DateTime CreatedAt, DateTime? CompletedAt);
+
+public record MarkRefundSentRequest(
+    [StringLength(100)] string? Reference,
+    [StringLength(300)] string? Note);
+
 // One wallet of LandaDoc's mobile money account at Moko Afrika (FreshPay), per operator and
 // currency: "debit" wallets receive what patients pay, "credit" wallets fund payouts (a payout
 // fails when its credit wallet is short).

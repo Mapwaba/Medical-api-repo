@@ -115,9 +115,51 @@ public class AppointmentsController(IAppointmentService appointments, ILogger<Ap
         };
     }
 
+    // What cancelling now would mean (refund share, or why it can't be cancelled), shown before
+    // the patient or doctor confirms. Assistants can't cancel (doctor only).
+    [HttpGet("{id:guid}/cancellation")]
+    [Authorize(Roles = "Patient,Doctor")]
+    public async Task<IActionResult> PreviewCancellation(Guid id)
+    {
+        var preview = await appointments.PreviewCancellationAsync(id, CallerId(), User.IsInRole("Doctor"));
+        return preview is null ? NotFound() : Ok(preview);
+    }
+
+    [HttpPost("{id:guid}/cancel")]
+    [Authorize(Roles = "Patient,Doctor")]
+    public async Task<IActionResult> Cancel(Guid id, [FromBody] CancelAppointmentRequest? req)
+    {
+        if (!ModelState.IsValid) return ValidationProblem(ModelState);
+        var callerId = CallerId();
+        var result = await appointments.CancelAsync(id, callerId, User.IsInRole("Doctor"), req?.Reason);
+        if (result.Status == CancelAppointmentResultStatus.Success)
+        {
+            var a = result.Appointment!;
+            // The reason is free text, so it stays out of the logs (it's on the appointment)
+            log.LogInformation("Appointment {AppointmentId} cancelled by {CancelledBy} {UserId} ({SlotStart}); refund {RefundPercent}% of what was paid",
+                a.Id, a.CancelledBy, callerId, a.SlotStart, a.RefundPercent ?? 0);
+        }
+        else
+        {
+            log.LogInformation("Cancellation of appointment {AppointmentId} by {UserId} refused: {Reason}", id, callerId, result.Status);
+        }
+        return result.Status switch
+        {
+            CancelAppointmentResultStatus.NotFound => NotFound(),
+            CancelAppointmentResultStatus.Forbidden => Forbid(),
+            CancelAppointmentResultStatus.InvalidStatus => Conflict(new { error = "This appointment can no longer be cancelled", code = "invalid_status" }),
+            CancelAppointmentResultStatus.TooLate => Conflict(new { error = "The appointment has already started", code = "too_late" }),
+            CancelAppointmentResultStatus.Success => Ok(MapToDto(result.Appointment!)),
+            _ => Problem()
+        };
+    }
+
+    private Guid CallerId() => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+
     private static AppointmentDto MapToDto(Models.Appointment a) => new(
         a.Id, a.RefNumber, a.DoctorId, a.PatientId, a.ClinicId, a.SlotStart, a.SlotEnd,
         a.Motif, a.Status, a.Notes, null, null, null, null, a.CreatedAt,
         a.AwaitingInsuranceReview ? a.InsuranceReviewDueAt : null,
-        a.BookedByUserId == a.PatientId || a.BookedByUserId == Guid.Empty ? null : a.BookedByUserId);
+        a.BookedByUserId == a.PatientId || a.BookedByUserId == Guid.Empty ? null : a.BookedByUserId,
+        a.CancelledBy, a.CancelledAt, a.CancellationReason, a.RefundPercent);
 }

@@ -14,7 +14,17 @@ DateTime CreatedAt,
 // haven't answered (real UTC, unlike the slot times)
 DateTime? InsuranceReviewDueAt = null,
 // The family member who booked it for the patient; null when the patient booked it themselves
-Guid? BookedByUserId = null);
+Guid? BookedByUserId = null,
+// Set when the patient or the doctor cancelled it (not when it expired unpaid): who, when (UTC),
+// their reason, and the share of the payment refunded under CancellationPolicy
+CancelledBy? CancelledBy = null,
+DateTime? CancelledAt = null,
+string? CancellationReason = null,
+int? RefundPercent = null);
+// What cancelling now would mean, shown before the user confirms. CanCancel is false (with
+// Reason "too_late" or "invalid_status") when it can't be cancelled any more.
+public record CancellationPreviewDto(bool CanCancel, string? Reason, CancelledBy CancelledBy, int RefundPercent, bool IsPaid);
+public record CancelAppointmentRequest([StringLength(300)] string? Reason);
 public record CreateAppointmentRequest(
 [Required] Guid DoctorId,
 [Required] DateTime SlotStart,

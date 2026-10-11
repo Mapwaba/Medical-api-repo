@@ -150,6 +150,67 @@ public class AppointmentService(AppointmentDbContext db, IPublishEndpoint bus, I
         return new RescheduleAppointmentResult(RescheduleAppointmentResultStatus.Success, appt);
     }
 
+    // ── Cancelling ─────────────────────────────────────────────────────
+    // The patient (or the family member who booked) can cancel until the visit starts; the doctor
+    // can cancel any appointment not yet completed. The refund follows CancellationPolicy, read on
+    // the same clock as the slots (Booking:TimeZone; for doctors an hour ahead in Lubumbashi this
+    // gives the patient up to an hour more, never less). Payment refunds what was paid.
+
+    // null: no such appointment, or not the caller's
+    public async Task<CancellationPreviewDto?> PreviewCancellationAsync(Guid appointmentId, Guid callerId, bool asDoctor)
+    {
+        var appt = await db.Appointments.AsNoTracking().FirstOrDefaultAsync(a => a.Id == appointmentId);
+        if (appt is null || !MayCancel(appt, callerId, asDoctor)) return null;
+        var by = asDoctor ? CancelledBy.Doctor : CancelledBy.Patient;
+        var refusal = Refusal(appt, by);
+        return new CancellationPreviewDto(refusal is null, refusal switch
+        {
+            CancelAppointmentResultStatus.TooLate => "too_late",
+            CancelAppointmentResultStatus.InvalidStatus => "invalid_status",
+            _ => null
+        }, by, CancellationPolicy.RefundPercent(by, appt.SlotStart, ClockNow()), appt.Status == AppointmentStatus.Confirmed);
+    }
+
+    public async Task<CancelAppointmentResult> CancelAsync(Guid appointmentId, Guid callerId, bool asDoctor, string? reason)
+    {
+        var appt = await db.Appointments.FirstOrDefaultAsync(a => a.Id == appointmentId);
+        if (appt is null) return new CancelAppointmentResult(CancelAppointmentResultStatus.NotFound);
+        if (!MayCancel(appt, callerId, asDoctor)) return new CancelAppointmentResult(CancelAppointmentResultStatus.Forbidden);
+        var by = asDoctor ? CancelledBy.Doctor : CancelledBy.Patient;
+        if (Refusal(appt, by) is { } refused) return new CancelAppointmentResult(refused);
+
+        var wasPaid = appt.Status == AppointmentStatus.Confirmed;
+        var percent = CancellationPolicy.RefundPercent(by, appt.SlotStart, ClockNow());
+        appt.Status = AppointmentStatus.Cancelled;
+        appt.CancelledBy = by;
+        appt.CancelledAt = DateTime.UtcNow;
+        appt.CancellationReason = string.IsNullOrWhiteSpace(reason) ? null : reason.Trim();
+        appt.RefundPercent = wasPaid ? percent : null;
+        // A claim waiting for the doctor no longer needs reviewing
+        appt.AwaitingInsuranceReview = false;
+        appt.InsuranceReviewRemindAt = null;
+        appt.InsuranceReviewDueAt = null;
+        appt.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+
+        // Publish domain event AFTER the DB commit: Payment refunds, Availability frees the slot,
+        // Notification tells both sides
+        await bus.Publish(new AppointmentCancelledEvent(
+            appt.Id, appt.DoctorId, appt.PatientId, by, percent, wasPaid, appt.SlotStart, appt.CancellationReason, DateTime.UtcNow));
+
+        return new CancelAppointmentResult(CancelAppointmentResultStatus.Success, appt);
+    }
+
+    private static bool MayCancel(Models.Appointment appt, Guid callerId, bool asDoctor) =>
+        asDoctor ? appt.DoctorId == callerId : appt.PatientId == callerId || appt.BookedByUserId == callerId;
+
+    private CancelAppointmentResultStatus? Refusal(Models.Appointment appt, CancelledBy by) =>
+        appt.Status is not (AppointmentStatus.Pending or AppointmentStatus.Confirmed) ? CancelAppointmentResultStatus.InvalidStatus
+        : by == CancelledBy.Patient && HasStarted(appt.SlotStart) ? CancelAppointmentResultStatus.TooLate
+        : null;
+
+    private DateTime ClockNow() => LocalClock.Now(cfg["Booking:TimeZone"] ?? LocalClock.DefaultTimeZone);
+
     public async Task<AppointmentStatsDto> GetStatsByDoctorAsync()
     {
         var grouped = await db.Appointments

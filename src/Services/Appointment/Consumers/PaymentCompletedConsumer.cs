@@ -18,6 +18,14 @@ public class PaymentCompletedConsumer(AppointmentDbContext db, ILogger<PaymentCo
             return;
         }
 
+        // Paid after it was cancelled (a mobile money prompt approved late, say): it stays
+        // cancelled, and Payment refunds the payment in full
+        if (appt.Status is AppointmentStatus.Cancelled or AppointmentStatus.Completed)
+        {
+            log.LogWarning("Payment for appointment {AppointmentId} ignored: booking is already {Status}", appt.Id, appt.Status);
+            return;
+        }
+
         // An approved insurance claim only confirms a booking that's still waiting on it
         if (context.Message.Provider == PaymentProvider.Insurance && appt.Status != AppointmentStatus.Pending)
         {

@@ -1,4 +1,4 @@
-using LandaDoc.Payment.Data;
+﻿using LandaDoc.Payment.Data;
 using LandaDoc.Payment.Models;
 using LandaDoc.Payment.Services;
 using LandaDoc.Shared.Events;
@@ -30,6 +30,9 @@ public class MobileMoneyReconciliationTests
             .AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance)
             .AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
             .AddScoped<MobileMoneySettlement>()
+            .AddScoped<CancellationRefunds>()
+            .AddSingleton(Substitute.For<IStripeRefunds>())
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
             .BuildServiceProvider();
     }
 

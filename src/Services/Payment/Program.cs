@@ -28,6 +28,9 @@ builder.Services.AddHttpClient<IMokoAfrikaClient, MokoAfrikaClient>(c =>
     c.BaseAddress = new Uri(string.IsNullOrWhiteSpace(mokoBaseUrl) ? "https://api.gofreshpay.com/api/v1/gateway" : mokoBaseUrl));
 // Records mobile money outcomes (callbacks and reconciliation), and catches lost callbacks
 builder.Services.AddScoped<MobileMoneySettlement>();
+// Cancellation refunds: Stripe for cards, FreshPay "credit" for mobile money, else the admins
+builder.Services.AddSingleton<IStripeRefunds, StripeRefunds>();
+builder.Services.AddScoped<CancellationRefunds>();
 builder.Services.AddHostedService<MobileMoneyReconciliationService>();
 
 var jwtSecret = builder.Configuration.GetJwtSecret();
@@ -65,6 +68,8 @@ builder.Services.AddMassTransit(x =>
         .Endpoint(e => e.Name = "payment-booking-expired");
     x.AddConsumer<InsuranceReviewTimedOutConsumer>()
         .Endpoint(e => e.Name = "payment-insurance-review-timed-out");
+    x.AddConsumer<AppointmentCancelledConsumer>()
+        .Endpoint(e => e.Name = "payment-appointment-cancelled");
     x.UsingRabbitMq((ctx, cfg) =>
     {
         cfg.Host(builder.Configuration["RabbitMq:Host"], ushort.Parse(builder.Configuration["RabbitMq:Port"] ?? "5672"), builder.Configuration["RabbitMq:VirtualHost"] ?? "/", h =>

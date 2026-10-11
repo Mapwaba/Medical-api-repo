@@ -34,8 +34,21 @@ public enum RescheduleAppointmentResultStatus
 
 public record RescheduleAppointmentResult(RescheduleAppointmentResultStatus Status, Models.Appointment? Appointment = null);
 
+public enum CancelAppointmentResultStatus
+{
+    Success,
+    NotFound,
+    Forbidden,
+    InvalidStatus,   // already cancelled or completed
+    TooLate          // the patient can't cancel once the visit has started
+}
+
+public record CancelAppointmentResult(CancelAppointmentResultStatus Status, Models.Appointment? Appointment = null);
+
 public interface IAppointmentService
 {
+    Task<CancellationPreviewDto?> PreviewCancellationAsync(Guid appointmentId, Guid callerId, bool asDoctor);
+    Task<CancelAppointmentResult> CancelAsync(Guid appointmentId, Guid callerId, bool asDoctor, string? reason);
     Task<CreateAppointmentResult> CreateAsync(Guid callerId, CreateAppointmentRequest req);
     Task<Models.Appointment?> GetByIdAsync(Guid id);
     Task<List<Models.Appointment>> GetMineAsync(Guid callerId, string role);

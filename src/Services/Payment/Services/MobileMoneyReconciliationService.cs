@@ -79,6 +79,36 @@ public class MobileMoneyReconciliationService(
                     attempt.Reference, verified.TransStatus);
             }
         }
+
+        // Refunds credited back to patients, same idea. One FreshPay still hasn't confirmed after
+        // ReconcileForHours goes to the admins, who check the FreshPay portal before sending it.
+        var refunds = scope.ServiceProvider.GetRequiredService<CancellationRefunds>();
+        var refundsDue = await db.Refunds
+            .Where(r => r.Status == Shared.Models.RefundStatus.Processing && r.Reference != null
+                && r.Provider == Shared.Models.PaymentProvider.MokoAfrika
+                && (r.LastCheckedAt == null || r.LastCheckedAt <= checkedBefore))
+            .OrderBy(r => r.LastCheckedAt ?? r.CreatedAt)
+            .Take(BatchSize)
+            .ToListAsync(ct);
+        foreach (var refund in refundsDue)
+        {
+            refund.LastCheckedAt = DateTime.UtcNow;
+            await db.SaveChangesAsync(ct);
+
+            var verified = await moko.VerifyAsync(refund.Reference!, ct);
+            if (!verified.Found && refund.ProviderRef is { } providerId)
+                verified = await moko.VerifyAsync(providerId, ct);
+            if (verified.Found && verified.IsFinal)
+            {
+                if (await refunds.ApplyCreditOutcomeAsync(refund.Reference!, verified.TransactionId, verified.TransStatus,
+                        verified.Description, "reconciliation", ct) == SettlementOutcome.Recorded)
+                    recorded++;
+            }
+            else if (refund.CreatedAt <= tooOld)
+            {
+                await refunds.NoAnswerAsync(refund, ct);
+            }
+        }
         return recorded;
     }
 }

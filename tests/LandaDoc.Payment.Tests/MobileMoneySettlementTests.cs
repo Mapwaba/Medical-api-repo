@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using LandaDoc.Payment.Data;
 using LandaDoc.Payment.Models;
 using LandaDoc.Payment.Services;
@@ -17,7 +17,10 @@ public class MobileMoneySettlementTests
         .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
     private readonly IPublishEndpoint _bus = Substitute.For<IPublishEndpoint>();
 
-    private MobileMoneySettlement Settlement => new(_db, _bus, NullLogger<MobileMoneySettlement>.Instance);
+    private MobileMoneySettlement Settlement => new(_db, _bus,
+        new CancellationRefunds(_db, Substitute.For<IMokoAfrikaClient>(), Substitute.For<IStripeRefunds>(), _bus,
+            new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build(), NullLogger<CancellationRefunds>.Instance),
+        NullLogger<MobileMoneySettlement>.Instance);
 
     // A booking's Pending ledger row and a prompt sent for it
     private (Models.Payment Payment, MobileMoneyAttempt Attempt) PendingPrompt()

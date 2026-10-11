@@ -7,7 +7,8 @@ namespace LandaDoc.Payment.Services;
 
 // What LandaDoc owes each doctor, worked out from the ledger every time (nothing is stored, so it
 // can't drift from the payments it's based on):
-//   + the doctor's share (NetAmount) of every completed card / mobile money payment
+//   + the doctor's share (NetAmount) of every completed card / mobile money payment, less the
+//     share of what was refunded after a cancellation
 //   - LandaDoc's fee on insurance claims the insurer has paid (the insurer paid the doctor the
 //     full amount directly, so LandaDoc's share comes out of the doctor's balance)
 //   - every payout already recorded
@@ -23,10 +24,12 @@ public class DoctorBalances(PaymentDbContext db)
     {
         var payments = db.Payments.Where(p => onlyDoctor == null || p.DoctorId == onlyDoctor);
 
+        // Refunded rows (cancellations) carry the doctor's share of what went back to the patient
         var earned = await payments
-            .Where(p => p.Status == PaymentStatus.Completed && p.Provider != PaymentProvider.Insurance && p.Provider != null)
+            .Where(p => (p.Status == PaymentStatus.Completed || p.Status == PaymentStatus.Refunded)
+                && p.Provider != PaymentProvider.Insurance && p.Provider != null)
             .GroupBy(p => p.DoctorId)
-            .Select(g => new { DoctorId = g.Key, Amount = g.Sum(p => p.NetAmount) })
+            .Select(g => new { DoctorId = g.Key, Amount = g.Sum(p => p.Status == PaymentStatus.Completed ? p.NetAmount : -p.NetAmount) })
             .ToDictionaryAsync(x => x.DoctorId, x => x.Amount);
 
         // An approved claim's ledger row has ProviderRef "claim_<claim id without dashes>"

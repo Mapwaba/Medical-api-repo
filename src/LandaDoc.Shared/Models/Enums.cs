@@ -6,8 +6,15 @@ public enum AppointmentStatus { Pending, Confirmed, Completed, Cancelled, Resche
 public enum PaymentStatus { Pending, Completed, Refunded, Failed }
 public enum PaymentProvider { Stripe, MokoAfrika, Insurance }
 // Submitted → (doctor) Approved or Declined, or Expired when the doctor didn't answer before the
-// review deadline; Approved → (insurer, recorded by the doctor) Settled or Rejected
-public enum InsuranceClaimStatus { Submitted, Approved, Declined, Settled, Rejected, Expired }
+// review deadline; Approved → (insurer, recorded by the doctor) Settled or Rejected. Cancelled:
+// the appointment was cancelled before the visit, so the insurer is never billed.
+public enum InsuranceClaimStatus { Submitted, Approved, Declined, Settled, Rejected, Expired, Cancelled }
+// Who cancelled an appointment (decides the refund, see CancellationPolicy)
+public enum CancelledBy { Patient, Doctor }
+// A refund owed to a patient after a cancellation: Processing while Stripe or FreshPay works on
+// it, Completed once the money is on its way back, ToSendByHand when an admin has to send it
+// (FreshPay refused or couldn't be reached, or the paying number isn't known)
+public enum RefundStatus { Processing, Completed, ToSendByHand }
 public enum MobileMoneyOperator { Airtel, Orange, Mpesa, Africell }
 // How LandaDoc sends a doctor their earnings
 public enum PayoutMethod { MobileMoney, Bank }

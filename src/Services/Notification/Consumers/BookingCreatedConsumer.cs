@@ -16,7 +16,6 @@ public class BookingCreatedConsumer(
     IBackgroundJobClient hangfire) : IConsumer<BookingCreatedEvent>
 {
     private const string NotificationType = "booking_created";
-    private const string ReminderType = "appointment_reminder";
 
     public async Task Consume(ConsumeContext<BookingCreatedEvent> ctx)
     {
@@ -68,12 +67,12 @@ public class BookingCreatedConsumer(
             var userId = r.UserId;
             var dayBefore = r.Text($"Rappel: RDV demain à {msg.SlotStart:HH:mm} avec {doctorName}.");
             var hourBefore = r.Text($"Rappel: RDV dans 1h à {msg.SlotStart:HH:mm} avec {doctorName}.");
+            // Skipped when the appointment was cancelled by then (see AppointmentReminders)
+            var appointmentId = msg.AppointmentId;
             if (remind24h > DateTime.UtcNow)
-                hangfire.Schedule<INotificationPublisher>(p => p.PublishAsync(
-                    userId, ReminderType, "Rappel de rendez-vous", dayBefore, null), remind24h);
+                hangfire.Schedule<AppointmentReminders>(p => p.SendAsync(appointmentId, userId, dayBefore), remind24h);
             if (remind1h > DateTime.UtcNow)
-                hangfire.Schedule<INotificationPublisher>(p => p.PublishAsync(
-                    userId, ReminderType, "Rappel de rendez-vous", hourBefore, null), remind1h);
+                hangfire.Schedule<AppointmentReminders>(p => p.SendAsync(appointmentId, userId, hourBefore), remind1h);
         }
     }
 }

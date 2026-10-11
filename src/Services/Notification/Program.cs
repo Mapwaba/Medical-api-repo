@@ -22,6 +22,7 @@ builder.Services.AddScoped<IEmailService, EmailService>();
 builder.Services.AddScoped<ISmsService, SmsService>();
 builder.Services.AddScoped<INotificationQueryService, NotificationQueryService>();
 builder.Services.AddScoped<INotificationPublisher, NotificationPublisher>();
+builder.Services.AddScoped<AppointmentReminders>();
 builder.Services.AddSignalR();
 
 builder.Services.AddHangfire(h => h
@@ -90,6 +91,10 @@ builder.Services.AddMassTransit(x =>
         .Endpoint(e => e.Name = "notification-appointment-completed");
     x.AddConsumer<AppointmentRescheduledConsumer>()
         .Endpoint(e => e.Name = "notification-appointment-rescheduled");
+    x.AddConsumer<AppointmentCancelledConsumer>()
+        .Endpoint(e => e.Name = "notification-appointment-cancelled");
+    x.AddConsumer<RefundCompletedConsumer>()
+        .Endpoint(e => e.Name = "notification-refund-completed");
     x.UsingRabbitMq((ctx, cfg) =>
     {
         cfg.Host(builder.Configuration["RabbitMq:Host"], ushort.Parse(builder.Configuration["RabbitMq:Port"] ?? "5672"), builder.Configuration["RabbitMq:VirtualHost"] ?? "/", h =>

@@ -1,4 +1,4 @@
-using LandaDoc.Payment.Data;
+﻿using LandaDoc.Payment.Data;
 using LandaDoc.Payment.Services;
 using LandaDoc.Shared.Models;
 using MassTransit;
@@ -115,6 +115,9 @@ public class FreshPaySandboxTests
             .AddSingleton(bus)
             .AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
             .AddScoped<MobileMoneySettlement>()
+            .AddScoped<CancellationRefunds>()
+            .AddSingleton(Substitute.For<IStripeRefunds>())
+            .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
             .BuildServiceProvider();
 
         // What PaymentsController.Initiate does: the Pending row, the prompt, the attempt

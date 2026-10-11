@@ -24,6 +24,7 @@ public class PaymentsController(
     IConfiguration cfg,
     IPublishEndpoint bus,
     IMokoAfrikaClient moko,
+    CancellationRefunds refunds,
     ILogger<PaymentsController> log) : ControllerBase
 {
     // Stripe calls this endpoint when payment succeeds or fails
@@ -58,19 +59,26 @@ public class PaymentsController(
             if (alreadyCompleted) return Ok();
 
             // Insert a new Completed row (immutable ledger — no updates)
-            db.Payments.Add(new Models.Payment
+            var completed = new Models.Payment
             {
                 AppointmentId = payment.AppointmentId,
                 DoctorId = payment.DoctorId,
                 PatientId = payment.PatientId,
+                BookedByUserId = payment.BookedByUserId,
                 GrossAmount = payment.GrossAmount,
                 PlatformFee = payment.PlatformFee,
                 NetAmount = payment.NetAmount,
                 Status = PaymentStatus.Completed,
                 Provider = PaymentProvider.Stripe,
                 ProviderRef = intent.Id,
-            });
+            };
+            db.Payments.Add(completed);
             await db.SaveChangesAsync();
+
+            // Paid after the appointment was cancelled: refunded in full, nothing confirmed
+            if (await refunds.RefundIfCancelledAsync(completed))
+                return Ok();
+
             await bus.Publish(new PaymentCompletedEvent(
                 payment.AppointmentId, payment.DoctorId,
                 payment.PatientId, DateTime.UtcNow));
@@ -171,8 +179,12 @@ public class PaymentsController(
 
     private async Task<IActionResult> PlainMokoCallbackAsync(MokoCallback callback, MobileMoneySettlement settlement, CancellationToken ct)
     {
-        // Only references of ours are worth a call to FreshPay
-        if (MobileMoneySettlement.PaymentIdFrom(callback.Reference!) is not { } paymentId
+        // Only references of ours are worth a call to FreshPay: a payment prompt, or a refund credit
+        if (CancellationRefunds.IsRefundReference(callback.Reference))
+        {
+            if (!await db.Refunds.AnyAsync(r => r.Reference == callback.Reference, ct)) return Ok();
+        }
+        else if (MobileMoneySettlement.PaymentIdFrom(callback.Reference!) is not { } paymentId
             || !await db.Payments.AnyAsync(p => p.Id == paymentId, ct))
             return Ok();
 
@@ -209,7 +221,16 @@ public class PaymentsController(
         // dependant, who has no account)
         var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         if (payment.PatientId != callerId && payment.BookedByUserId != callerId) return Forbid();
-        if (payment.Status != PaymentStatus.Pending)
+        // The ledger's latest row says where the booking stands (the Pending row opened at booking
+        // never changes): one already paid, refunded or cancelled can't be paid. A failed prompt
+        // can still be tried again.
+        var latest = await db.Payments
+            .Where(p => p.AppointmentId == payment.AppointmentId)
+            .OrderByDescending(p => p.CreatedAt)
+            .FirstAsync();
+        if (payment.Status != PaymentStatus.Pending
+            || latest.Status is PaymentStatus.Completed or PaymentStatus.Refunded
+            || latest.ProviderRef == CancellationRefunds.CancelledRef(payment.AppointmentId))
             return Conflict(new { error = "Payment is not in a payable state" });
 
         // A claim waiting for the doctor's review already covers this booking
@@ -345,6 +366,8 @@ public class PaymentsController(
             Reference = reference,
             ProviderTransactionId = result.TransactionId,
             Operator = request.Operator.Value,
+            PhoneNumber = request.PhoneNumber.Trim(),
+            PayerName = request.PatientFullName.Trim(),
             Amount = payment.GrossAmount,
         });
         await db.SaveChangesAsync();

@@ -37,6 +37,10 @@ namespace LandaDoc.Notification.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("doctor_id");
 
+                    b.Property<bool>("PaidByInsurance")
+                        .HasColumnType("boolean")
+                        .HasColumnName("paid_by_insurance");
+
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid")
                         .HasColumnName("patient_id");

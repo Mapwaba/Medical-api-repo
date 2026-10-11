@@ -18,11 +18,15 @@ public enum SettlementOutcome
 // matching event, and the attempt marked resolved. Shared by the signed callback, plain callbacks
 // (once FreshPay's verify confirmed them) and the reconciliation job, so a payment is recorded
 // once whichever of them gets there first.
-public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, ILogger<MobileMoneySettlement> log)
+public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, CancellationRefunds refunds, ILogger<MobileMoneySettlement> log)
 {
     public async Task<SettlementOutcome> ApplyAsync(
         string reference, string? transactionId, string? transStatus, string? description, string source, CancellationToken ct = default)
     {
+        // A refund credited back to a patient, not a payment
+        if (CancellationRefunds.IsRefundReference(reference))
+            return await refunds.ApplyCreditOutcomeAsync(reference, transactionId, transStatus, description, source, ct);
+
         if (!MokoStatus.IsFinal(transStatus)) return SettlementOutcome.NotFinal;
 
         var attempt = await db.MobileMoneyAttempts.FirstOrDefaultAsync(a => a.Reference == reference, ct);
@@ -43,7 +47,7 @@ public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, IL
         }
 
         // Insert a new terminal row (immutable ledger — no updates)
-        db.Payments.Add(new Models.Payment
+        var row = new Models.Payment
         {
             AppointmentId = payment.AppointmentId,
             DoctorId = payment.DoctorId,
@@ -55,7 +59,8 @@ public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, IL
             Status = succeeded ? PaymentStatus.Completed : PaymentStatus.Failed,
             Provider = PaymentProvider.MokoAfrika,
             ProviderRef = providerRef,
-        });
+        };
+        db.Payments.Add(row);
         if (attempt is not null)
         {
             attempt.ResolvedAt = DateTime.UtcNow;
@@ -74,6 +79,10 @@ public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, IL
             db.ChangeTracker.Clear();
             return SettlementOutcome.AlreadyRecorded;
         }
+
+        // Approved after the appointment was cancelled: refunded in full, nothing confirmed
+        if (succeeded && await refunds.RefundIfCancelledAsync(row, ct))
+            return SettlementOutcome.Recorded;
 
         if (succeeded)
         {

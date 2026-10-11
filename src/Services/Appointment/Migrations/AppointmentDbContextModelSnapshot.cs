@@ -37,6 +37,20 @@ namespace LandaDoc.Appointment.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("booked_by_user_id");
 
+                    b.Property<string>("CancellationReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("cancellation_reason");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cancelled_at");
+
+                    b.Property<string>("CancelledBy")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("cancelled_by");
+
                     b.Property<Guid?>("ClinicId")
                         .HasColumnType("uuid")
                         .HasColumnName("clinic_id");
@@ -79,6 +93,10 @@ namespace LandaDoc.Appointment.Migrations
                         .HasColumnName("ref_number");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("RefNumber"));
+
+                    b.Property<int?>("RefundPercent")
+                        .HasColumnType("integer")
+                        .HasColumnName("refund_percent");
 
                     b.Property<DateTime>("SlotEnd")
                         .HasColumnType("timestamp with time zone")

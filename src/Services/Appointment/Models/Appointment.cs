@@ -25,6 +25,12 @@ public class Appointment
     // When set, the unpaid booking expires at this time instead of CreatedAt + the usual
     // window (after a declined insurance claim the patient gets longer to pay another way).
     public DateTime? PaymentDueAt { get; set; }
+    // Set when the patient (or the family member who booked) or the doctor cancelled it, as
+    // opposed to an unpaid booking expiring: who, when (UTC), why, and the refund it earned
+    public CancelledBy? CancelledBy { get; set; }
+    public DateTime? CancelledAt { get; set; }
+    public string? CancellationReason { get; set; }
+    public int? RefundPercent { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

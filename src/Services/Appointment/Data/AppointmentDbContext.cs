@@ -32,6 +32,10 @@ public class AppointmentDbContext(DbContextOptions<AppointmentDbContext> options
             e.Property(x => x.InsuranceReviewRemindAt).HasColumnName("insurance_review_remind_at");
             e.Property(x => x.InsuranceReviewDueAt).HasColumnName("insurance_review_due_at");
             e.Property(x => x.PaymentDueAt).HasColumnName("payment_due_at");
+            e.Property(x => x.CancelledBy).HasColumnName("cancelled_by").HasConversion<string>().HasMaxLength(20);
+            e.Property(x => x.CancelledAt).HasColumnName("cancelled_at");
+            e.Property(x => x.CancellationReason).HasColumnName("cancellation_reason").HasMaxLength(300);
+            e.Property(x => x.RefundPercent).HasColumnName("refund_percent");
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
 

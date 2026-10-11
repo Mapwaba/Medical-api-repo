@@ -26,6 +26,7 @@ public class PaymentCompletedConsumer(
         if (projection.Status == AppointmentStatus.Confirmed) return;
 
         projection.Status = AppointmentStatus.Confirmed;
+        projection.PaidByInsurance = msg.Provider == PaymentProvider.Insurance;
         await db.SaveChangesAsync();
 
         var patientSide = await PatientSide.RecipientsAsync(db, msg.AppointmentId, msg.PatientId);

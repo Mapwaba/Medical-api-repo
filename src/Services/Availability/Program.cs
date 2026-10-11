@@ -46,6 +46,8 @@ builder.Services.AddMassTransit(x =>
         .Endpoint(e => e.Name = "availability-booking-created");
     x.AddConsumer<AppointmentRescheduledConsumer>()
         .Endpoint(e => e.Name = "availability-appointment-rescheduled");
+    x.AddConsumer<AppointmentCancelledConsumer>()
+        .Endpoint(e => e.Name = "availability-appointment-cancelled");
     x.UsingRabbitMq((ctx, cfg) =>
     {
         cfg.Host(builder.Configuration["RabbitMq:Host"] ?? "localhost",
