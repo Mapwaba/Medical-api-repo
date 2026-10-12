@@ -144,8 +144,9 @@ public class AuthService(
         var query = db.Users.AsQueryable();
         if (role is not null) query = query.Where(u => u.Role == role);
         var users = await query.OrderBy(u => u.LastName).ToListAsync();
-        // Without photos: the Admin app's lists don't show them, and they'd make the list heavy
-        return users.Select(u => MapToDto(u) with { AvatarUrl = null }).ToList();
+        // Without photos: the Admin app's lists don't show them, and they'd make the list heavy.
+        // With the sign-up date, for the Admin app's sign-up report.
+        return users.Select(u => MapToDto(u) with { AvatarUrl = null, CreatedAt = u.CreatedAt }).ToList();
     }
 
     public async Task<UserCountsDto> GetUserCountsAsync()

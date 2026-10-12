@@ -6,7 +6,9 @@ namespace LandaDoc.Shared.DTOs;
 public record PaymentDto(
     Guid Id, Guid AppointmentId, Guid DoctorId, Guid PatientId,
     decimal GrossAmount, decimal PlatformFee, decimal NetAmount,
-    PaymentStatus Status, PaymentProvider? Provider, string? ProviderRef, DateTime CreatedAt
+    PaymentStatus Status, PaymentProvider? Provider, string? ProviderRef, DateTime CreatedAt,
+    // Mobile money only, on the report lists (patient and admin): the operator the patient paid with
+    MobileMoneyOperator? Operator = null
 );
 
 // PatientFullName is required only for MokoAfrika — its debit request wants a first/last

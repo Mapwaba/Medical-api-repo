@@ -52,6 +52,13 @@ public class AppointmentsController(IAppointmentService appointments, ILogger<Ap
         return Ok(mine.Select(MapToDto));
     }
 
+    // Admin reports: every appointment whose slot falls in [from, to) (dates in the clinics' clock,
+    // like the slots), newest first
+    [HttpGet("admin")]
+    [Authorize(Roles = "Admin")]
+    public async Task<IActionResult> GetAll([FromQuery] DateTime? from, [FromQuery] DateTime? to) =>
+        Ok((await appointments.GetAllAsync(from, to)).Select(MapToDto));
+
     [HttpGet("stats/by-doctor")]
     public async Task<IActionResult> StatsByDoctor() => Ok(await appointments.GetStatsByDoctorAsync());
 

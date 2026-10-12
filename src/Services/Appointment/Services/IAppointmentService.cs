@@ -52,6 +52,7 @@ public interface IAppointmentService
     Task<CreateAppointmentResult> CreateAsync(Guid callerId, CreateAppointmentRequest req);
     Task<Models.Appointment?> GetByIdAsync(Guid id);
     Task<List<Models.Appointment>> GetMineAsync(Guid callerId, string role);
+    Task<List<Models.Appointment>> GetAllAsync(DateTime? from, DateTime? to);
     Task<CompleteAppointmentResult> CompleteAsync(Guid appointmentId, Guid doctorId);
     Task<RescheduleAppointmentResult> RescheduleAsync(Guid appointmentId, Guid patientId, RescheduleRequest req);
     Task<AppointmentStatsDto> GetStatsByDoctorAsync();

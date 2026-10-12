@@ -55,7 +55,9 @@ Guid? ProfileId,
 bool IsApproved, bool IsActive,
 DateOnly? DateOfBirth, string? Gender,
 string? Country = null, string? Province = null, string? City = null, string? PostalCode = null,
-string? IdNumber = null
+string? IdNumber = null,
+// When the account was created (UTC); for the Admin app's sign-up report
+DateTime? CreatedAt = null
 );
 
 public record UserCountsDto(int PatientCount, int DoctorCount);

@@ -87,6 +87,17 @@ public class AppointmentService(AppointmentDbContext db, IPublishEndpoint bus, I
             .OrderByDescending(a => a.SlotStart)
             .ToListAsync();
 
+    public Task<List<Models.Appointment>> GetAllAsync(DateTime? from, DateTime? to)
+    {
+        // Slots hold the clinic's clock time, stored as UTC: compare the dates the same way
+        DateTime? start = from is { } f ? DateTime.SpecifyKind(f, DateTimeKind.Utc) : null;
+        DateTime? end = to is { } t ? DateTime.SpecifyKind(t, DateTimeKind.Utc) : null;
+        return db.Appointments
+            .Where(a => (start == null || a.SlotStart >= start) && (end == null || a.SlotStart < end))
+            .OrderByDescending(a => a.SlotStart)
+            .ToListAsync();
+    }
+
     public async Task<CompleteAppointmentResult> CompleteAsync(Guid appointmentId, Guid doctorId)
     {
         var appt = await db.Appointments.FirstOrDefaultAsync(a => a.Id == appointmentId);

@@ -31,6 +31,7 @@ builder.Services.AddScoped<MobileMoneySettlement>();
 // Cancellation refunds: Stripe for cards, FreshPay "credit" for mobile money, else the admins
 builder.Services.AddSingleton<IStripeRefunds, StripeRefunds>();
 builder.Services.AddScoped<CancellationRefunds>();
+builder.Services.AddScoped<ReportQueries>();
 builder.Services.AddHostedService<MobileMoneyReconciliationService>();
 
 var jwtSecret = builder.Configuration.GetJwtSecret();
