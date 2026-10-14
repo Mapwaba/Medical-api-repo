@@ -42,3 +42,17 @@ public bool IsRevoked { get; set; } = false;
 public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 public User User { get; set; } = null!;
 }
+
+// A 6-digit code sent to someone who forgot their password (see PasswordResets). Only its hash is
+// kept; a code works once, for a few minutes, and only for a few wrong guesses.
+public class PasswordResetCode
+{
+public Guid Id { get; set; } = Guid.NewGuid();
+public Guid UserId { get; set; }
+public string CodeHash { get; set; } = "";
+public DateTime ExpiresAt { get; set; }
+public int FailedAttempts { get; set; }
+public DateTime? UsedAt { get; set; }
+public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+public User User { get; set; } = null!;
+}

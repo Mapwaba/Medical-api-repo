@@ -10,6 +10,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<FamilyLink>   FamilyLinks   => Set<FamilyLink>();
     public DbSet<Dependent>    Dependents    => Set<Dependent>();
+    public DbSet<PasswordResetCode> PasswordResetCodes => Set<PasswordResetCode>();
 
     protected override void OnModelCreating(ModelBuilder mb)
     {
@@ -65,6 +66,27 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
                 .OnDelete(DeleteBehavior.Cascade);
 
             e.HasIndex(x => x.TokenHash);  // fast lookup on token hash
+            e.HasIndex(x => x.UserId);
+        });
+
+        // ── PasswordResetCode ────────────────────────────────────────────
+        mb.Entity<PasswordResetCode>(e =>
+        {
+            e.ToTable("password_reset_codes");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id");
+            e.Property(x => x.UserId).HasColumnName("user_id");
+            e.Property(x => x.CodeHash).HasColumnName("code_hash").IsRequired();
+            e.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+            e.Property(x => x.FailedAttempts).HasColumnName("failed_attempts").HasDefaultValue(0);
+            e.Property(x => x.UsedAt).HasColumnName("used_at");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+
+            e.HasOne(x => x.User)
+                .WithMany()
+                .HasForeignKey(x => x.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
             e.HasIndex(x => x.UserId);
         });
 

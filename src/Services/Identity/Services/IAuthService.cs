@@ -17,7 +17,18 @@ public enum AuthResultStatus
     PhoneAlreadyRegistered,
     NameAlreadyRegistered,
     InvalidRefreshToken,
-    WeakPassword           // a doctor's password breaks PasswordPolicy (FailedRules says which rules)
+    WeakPassword,          // a doctor's password breaks PasswordPolicy (FailedRules says which rules)
+    InvalidResetCode       // forgotten password: wrong, expired, used or too-often-guessed code
+}
+
+// What became of a "forgotten password" request. The caller always answers the same way, so
+// nobody can find out from it whether an email has an account; this is for the logs only.
+public enum PasswordResetRequestOutcome
+{
+    CodeSent,
+    UnknownEmail,
+    NotAllowed,   // inactive account, admin, or an assistant whose doctor is inactive
+    TooSoon,      // a code was sent less than a minute ago, or too many this hour
 }
 
 public record AuthResult(AuthResultStatus Status, AuthResponse? Response = null, IReadOnlyList<PasswordRule>? FailedRules = null);
@@ -37,6 +48,9 @@ public interface IAuthService
     Task<UserDto?> UpdatePhotoAsync(Guid userId, string? photoDataUrl);
     // InvalidCredentials when the current password is wrong; on success, fresh tokens for this session
     Task<AuthResult> ChangePasswordAsync(Guid userId, ChangePasswordRequest req);
+    // Forgotten password: send a code by email/SMS, then set a new password with it (signs out everywhere)
+    Task<PasswordResetRequestOutcome> RequestPasswordResetAsync(string email);
+    Task<AuthResult> ResetPasswordAsync(ResetPasswordRequest req);
     Task<List<UserDto>> GetUsersAsync(UserRole? role);
     Task<UserCountsDto> GetUserCountsAsync();
     // A doctor's assistants (see LandaDoc.Shared.Security.DoctorAssistants)

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using LandaDoc.Shared.Security;
 using LandaDoc.Identity.Data;
 using LandaDoc.Identity.Models;
@@ -236,6 +238,99 @@ public class AuthService(
         var response = await IssueTokensAsync(user, includeProfile: true); // also saves the new hash
         return new AuthResult(AuthResultStatus.Success, response);
     }
+
+    // ── Forgotten password ──────────────────────────────────────────────
+
+    public const int ResetCodeValidMinutes = 15;
+    public const int ResetCodeMaxGuesses = 5;
+    private static readonly TimeSpan ResetCodeResendDelay = TimeSpan.FromMinutes(1);
+    private const int ResetCodesPerHour = 5;
+
+    public async Task<PasswordResetRequestOutcome> RequestPasswordResetAsync(string email)
+    {
+        var normalized = AccountUniqueness.NormalizeEmail(email);
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalized);
+        if (user is null) return PasswordResetRequestOutcome.UnknownEmail;
+        // Admins reset their password another way (the Admin website has no "forgotten password")
+        if (!user.IsActive || user.Role == UserRole.Admin || !await AssistantsDoctorIsActiveAsync(user))
+            return PasswordResetRequestOutcome.NotAllowed;
+
+        var now = DateTime.UtcNow;
+        var recent = await db.PasswordResetCodes
+            .Where(c => c.UserId == user.Id && c.CreatedAt > now.AddHours(-1))
+            .Select(c => c.CreatedAt)
+            .ToListAsync();
+        if (recent.Count >= ResetCodesPerHour || recent.Any(t => t > now - ResetCodeResendDelay))
+            return PasswordResetRequestOutcome.TooSoon;
+
+        // Only the newest code works
+        var older = await db.PasswordResetCodes.Where(c => c.UserId == user.Id && c.UsedAt == null).ToListAsync();
+        foreach (var c in older) c.UsedAt = now;
+
+        var code = RandomNumberGenerator.GetInt32(0, 1_000_000).ToString("D6");
+        db.PasswordResetCodes.Add(new PasswordResetCode
+        {
+            UserId = user.Id,
+            CodeHash = HashResetCode(user.Id, code),
+            ExpiresAt = now.AddMinutes(ResetCodeValidMinutes),
+            CreatedAt = now,
+        });
+        await db.SaveChangesAsync();
+
+        await bus.Publish(new PasswordResetRequestedEvent(
+            UserId: user.Id,
+            Email: user.Email,
+            Phone: user.Phone,
+            FirstName: user.FirstName ?? "",
+            Code: code,
+            ValidMinutes: ResetCodeValidMinutes,
+            OccurredAt: now));
+        return PasswordResetRequestOutcome.CodeSent;
+    }
+
+    public async Task<AuthResult> ResetPasswordAsync(ResetPasswordRequest req)
+    {
+        var normalized = AccountUniqueness.NormalizeEmail(req.Email);
+        var user = await db.Users.FirstOrDefaultAsync(u => u.Email.ToLower() == normalized);
+        if (user is null) return new AuthResult(AuthResultStatus.InvalidResetCode);
+
+        var now = DateTime.UtcNow;
+        var reset = await db.PasswordResetCodes
+            .Where(c => c.UserId == user.Id && c.UsedAt == null && c.ExpiresAt > now)
+            .OrderByDescending(c => c.CreatedAt)
+            .FirstOrDefaultAsync();
+        if (reset is null || reset.FailedAttempts >= ResetCodeMaxGuesses)
+            return new AuthResult(AuthResultStatus.InvalidResetCode);
+
+        var given = Encoding.UTF8.GetBytes(HashResetCode(user.Id, req.Code.Trim()));
+        if (!CryptographicOperations.FixedTimeEquals(given, Encoding.UTF8.GetBytes(reset.CodeHash)))
+        {
+            reset.FailedAttempts++;
+            await db.SaveChangesAsync();
+            return new AuthResult(AuthResultStatus.InvalidResetCode);
+        }
+
+        // Same rules as changing it while signed in; the code stays usable to try another password
+        if (user.Role is UserRole.Doctor or UserRole.Assistant)
+        {
+            var weak = PasswordPolicy.Check(req.NewPassword, user.FirstName, user.LastName, user.Email);
+            if (weak.Count > 0) return new AuthResult(AuthResultStatus.WeakPassword, FailedRules: weak);
+        }
+
+        user.PasswordHash = hasher.Hash(req.NewPassword);
+        user.UpdatedAt = now;
+        reset.UsedAt = now;
+
+        // Whoever might have been using the old password is signed out everywhere
+        var sessions = await db.RefreshTokens.Where(r => r.UserId == user.Id && !r.IsRevoked).ToListAsync();
+        foreach (var s in sessions) s.IsRevoked = true;
+
+        await db.SaveChangesAsync();
+        return new AuthResult(AuthResultStatus.Success);
+    }
+
+    private static string HashResetCode(Guid userId, string code) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{userId:N}:{code}")));
 
     // An assistant can only sign in while the doctor they work for has an active account
     private async Task<bool> AssistantsDoctorIsActiveAsync(User user) =>

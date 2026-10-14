@@ -98,6 +98,15 @@ public record UpdateAddressRequest(
     [StringLength(50)] string? IdNumber
 );
 
+// "Have you forgotten your password?": ask for a code by email/SMS, then set a new password with it
+public record ForgotPasswordRequest([Required, EmailAddress] string Email);
+
+public record ResetPasswordRequest(
+    [Required, EmailAddress] string Email,
+    [Required, RegularExpression(@"^\s*\d{6}\s*$")] string Code,
+    [Required, MinLength(8), StringLength(200)] string NewPassword
+);
+
 public record ChangePasswordRequest(
     [Required] string CurrentPassword,
     [Required, MinLength(8), StringLength(200)] string NewPassword

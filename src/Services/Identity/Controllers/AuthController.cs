@@ -149,6 +149,37 @@ public class AuthController(IAuthService auth, ILogger<AuthController> log) : Co
         };
     }
 
+    // "Have you forgotten your password?" (Patient and Doctor websites, both mobile apps): sends a
+    // 6-digit code by email and SMS. Always 202, whether or not the email has an account, so the
+    // answer can't be used to find out who's registered.
+    [HttpPost("forgot-password")]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordRequest req)
+    {
+        if (!ModelState.IsValid) return ValidationProblem(ModelState);
+        var outcome = await auth.RequestPasswordResetAsync(req.Email);
+        log.LogInformation("Forgotten-password code requested from {ClientIp}: {Outcome}", ClientAddress.Of(HttpContext), outcome);
+        return Accepted();
+    }
+
+    // Sets a new password with the code. 400 code "invalid_code" when the code is wrong, expired,
+    // already used or guessed wrong too often; 422 as for a weak password elsewhere.
+    [HttpPost("reset-password")]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordRequest req)
+    {
+        if (!ModelState.IsValid) return ValidationProblem(ModelState);
+        var result = await auth.ResetPasswordAsync(req);
+        log.LogInformation("Password reset with a code from {ClientIp}: {Result}", ClientAddress.Of(HttpContext), result.Status);
+        return result.Status switch
+        {
+            AuthResultStatus.Success => NoContent(),
+            AuthResultStatus.WeakPassword => WeakPassword(result),
+            AuthResultStatus.InvalidResetCode => BadRequest(new { error = "The code is wrong or has expired", code = "invalid_code" }),
+            _ => Problem()
+        };
+    }
+
     // The web apps call this just before signing someone out in the browser, so support can see why a
     // session ended (the server otherwise never hears about it). Only known reasons are recorded.
     [HttpPost("session-ended")]
