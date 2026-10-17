@@ -80,8 +80,8 @@ builder.Services.AddMassTransit(x =>
     });
 });
 
-var corsOrigins = builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>()
-    ?? new[] { "http://localhost:5299", "http://localhost:5003", "http://localhost:5500" };
+var corsOrigins = LandaDoc.Shared.Security.FrontendOrigins.With(
+    builder.Configuration.GetSection("Cors:AllowedOrigins").Get<string[]>());
 
 builder.Services.AddCors(o => o.AddPolicy("Frontend", p => p
     .WithOrigins(corsOrigins)
