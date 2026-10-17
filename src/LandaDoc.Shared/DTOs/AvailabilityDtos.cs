@@ -3,11 +3,15 @@ using LandaDoc.Shared.Models;
 
 namespace LandaDoc.Shared.DTOs;
 
+// Hours on one day of the week at one establishment (ClinicId); a doctor can work at several
+// places on the same day, never at overlapping times. ClinicId null: hours saved before
+// establishments had their own hours, offered at every one of the doctor's establishments.
 public record ScheduleDayDto(
     DayOfWeekEnum Day,
     TimeOnly OpenTime,
     TimeOnly CloseTime,
-    [Range(5, 240)] int SlotMinutes
+    [Range(5, 240)] int SlotMinutes,
+    Guid? ClinicId = null
 );
 
 // TimeZone: the IANA zone the hours are in ("Africa/Lubumbashi"), sent by the Doctor app from the

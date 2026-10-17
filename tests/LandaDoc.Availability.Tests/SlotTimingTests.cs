@@ -160,14 +160,14 @@ public class SlotTimingTests
     }
 
     // The service over an in-memory database, with a Redis cache that always misses
-    private static AvailabilityService Service(out AvailabilityDbContext db)
+    internal static AvailabilityService Service(out AvailabilityDbContext db)
     {
         db = new AvailabilityDbContext(new DbContextOptionsBuilder<AvailabilityDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         var redis = Substitute.For<IConnectionMultiplexer>();
         var cache = Substitute.For<IDatabase>();
         redis.GetDatabase(Arg.Any<int>(), Arg.Any<object>()).Returns(cache);
-        cache.StringGetAsync(Arg.Any<RedisKey>(), Arg.Any<CommandFlags>()).Returns(RedisValue.Null);
+        cache.HashGetAsync(Arg.Any<RedisKey>(), Arg.Any<RedisValue>(), Arg.Any<CommandFlags>()).Returns(RedisValue.Null);
         return new AvailabilityService(db, redis);
     }
 

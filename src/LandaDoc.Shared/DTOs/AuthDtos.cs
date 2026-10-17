@@ -43,8 +43,12 @@ public record CreateAssistantRequest(
 [Required, MinLength(8), MaxLength(100)] string Password,
 [Required, StringLength(100)] string FirstName,
 [Required, StringLength(100)] string LastName,
-[StringLength(30)] string? Phone
+[StringLength(30)] string? Phone,
+// The doctor's establishments the assistant works at; null or empty = all of them
+List<Guid>? ClinicIds = null
 );
+
+public record UpdateAssistantClinicsRequest([Required] List<Guid> ClinicIds);
 
 public record AuthResponse(string Token, string RefreshToken, UserDto User);
 public record UserDto(
@@ -57,7 +61,9 @@ DateOnly? DateOfBirth, string? Gender,
 string? Country = null, string? Province = null, string? City = null, string? PostalCode = null,
 string? IdNumber = null,
 // When the account was created (UTC); for the Admin app's sign-up report
-DateTime? CreatedAt = null
+DateTime? CreatedAt = null,
+// An assistant's establishments (empty = all of their doctor's); null for everyone else
+List<Guid>? ClinicIds = null
 );
 
 public record UserCountsDto(int PatientCount, int DoctorCount);

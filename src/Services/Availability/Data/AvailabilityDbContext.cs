@@ -22,6 +22,7 @@ public class AvailabilityDbContext(DbContextOptions<AvailabilityDbContext> optio
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).HasColumnName("id");
             e.Property(x => x.DoctorId).HasColumnName("doctor_id");
+            e.Property(x => x.ClinicId).HasColumnName("clinic_id");
             e.Property(x => x.Day).HasColumnName("day").HasConversion<string>();
             e.Property(x => x.OpenTime).HasColumnName("open_time");
             e.Property(x => x.CloseTime).HasColumnName("close_time");

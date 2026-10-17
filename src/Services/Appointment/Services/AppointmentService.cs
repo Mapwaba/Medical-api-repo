@@ -49,6 +49,7 @@ public class AppointmentService(AppointmentDbContext db, IPublishEndpoint bus, I
             DoctorId = req.DoctorId,
             PatientId = targetPatientId,
             BookedByUserId = callerId,
+            ClinicId = req.ClinicId,
             SlotStart = req.SlotStart,
             SlotEnd = req.SlotStart.AddMinutes(30),
             Motif = req.Motif,

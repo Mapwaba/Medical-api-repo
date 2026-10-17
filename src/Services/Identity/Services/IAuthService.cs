@@ -18,7 +18,9 @@ public enum AuthResultStatus
     NameAlreadyRegistered,
     InvalidRefreshToken,
     WeakPassword,          // a doctor's password breaks PasswordPolicy (FailedRules says which rules)
-    InvalidResetCode       // forgotten password: wrong, expired, used or too-often-guessed code
+    InvalidResetCode,      // forgotten password: wrong, expired, used or too-often-guessed code
+    InvalidEmail,          // not an address mail can be sent to (EmailAddresses)
+    InvalidPhone           // not a valid number for its country (PhoneNumbers)
 }
 
 // What became of a "forgotten password" request. The caller always answers the same way, so
@@ -57,4 +59,5 @@ public interface IAuthService
     Task<List<UserDto>> GetAssistantsAsync(Guid doctorId);
     Task<AssistantResult> CreateAssistantAsync(Guid doctorId, CreateAssistantRequest req);
     Task<bool> RemoveAssistantAsync(Guid doctorId, Guid assistantId);
+    Task<UserDto?> SetAssistantClinicsAsync(Guid doctorId, Guid assistantId, List<Guid> clinicIds);
 }

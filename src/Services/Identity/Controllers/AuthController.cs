@@ -28,6 +28,7 @@ public class AuthController(IAuthService auth, ILogger<AuthController> log) : Co
         {
             AuthResultStatus.EmailAlreadyRegistered or AuthResultStatus.PhoneAlreadyRegistered
                 or AuthResultStatus.NameAlreadyRegistered => DuplicateConflict(result.Status),
+            AuthResultStatus.InvalidEmail or AuthResultStatus.InvalidPhone => BadContact(result.Status),
             AuthResultStatus.Success => StatusCode(201, result.Response),
             _ => Problem()
         };
@@ -48,6 +49,7 @@ public class AuthController(IAuthService auth, ILogger<AuthController> log) : Co
         {
             AuthResultStatus.EmailAlreadyRegistered or AuthResultStatus.PhoneAlreadyRegistered
                 or AuthResultStatus.NameAlreadyRegistered => DuplicateConflict(result.Status),
+            AuthResultStatus.InvalidEmail or AuthResultStatus.InvalidPhone => BadContact(result.Status),
             AuthResultStatus.WeakPassword => WeakPassword(result),
             AuthResultStatus.Success => StatusCode(201, result.Response),
             _ => Problem()
@@ -76,6 +78,7 @@ public class AuthController(IAuthService auth, ILogger<AuthController> log) : Co
         {
             AuthResultStatus.Success => Ok(result.User),
             AuthResultStatus.InvalidCredentials => NotFound(),
+            AuthResultStatus.InvalidEmail or AuthResultStatus.InvalidPhone => BadContact(result.Status),
             _ => DuplicateConflict(result.Status),
         };
     }
@@ -117,6 +120,11 @@ public class AuthController(IAuthService auth, ILogger<AuthController> log) : Co
         code = "weak_password",
         rules = result.FailedRules!.Select(r => r.ToString()),
     });
+
+    // 400 with "code" (email_invalid | phone_invalid) so the forms can mark the field
+    internal static BadRequestObjectResult BadContact(AuthResultStatus status) => new(status == AuthResultStatus.InvalidEmail
+        ? new { error = "This email address isn't valid", code = "email_invalid" }
+        : new { error = "This phone number isn't valid for its country", code = "phone_invalid" });
 
     private BadRequestObjectResult UnknownCountry() => BadRequest(new { error = "Unknown country code" });
 
@@ -249,6 +257,7 @@ public class AuthController(IAuthService auth, ILogger<AuthController> log) : Co
         {
             AuthResultStatus.Success => Ok(result.User),
             AuthResultStatus.InvalidCredentials => NotFound(),
+            AuthResultStatus.InvalidEmail or AuthResultStatus.InvalidPhone => BadContact(result.Status),
             _ => DuplicateConflict(result.Status),
         };
     }

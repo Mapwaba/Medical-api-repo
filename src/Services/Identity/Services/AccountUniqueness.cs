@@ -1,4 +1,5 @@
 using LandaDoc.Identity.Data;
+using LandaDoc.Shared.Contact;
 using LandaDoc.Shared.Models;
 using Microsoft.EntityFrameworkCore;
 
@@ -11,9 +12,23 @@ public static class AccountUniqueness
 {
     public static string NormalizeEmail(string email) => email.Trim().ToLowerInvariant();
 
-    // Digits only, so "+243 822-583-524" and "243822583524" are the same number
+    // The international form, so "+243 822-583-524" and "0822583524" (a number saved before
+    // numbers were checked, read as Congolese) are the same; digits only when it can't be read
     public static string NormalizePhone(string? phone) =>
-        string.IsNullOrWhiteSpace(phone) ? "" : new string(phone.Where(char.IsDigit).ToArray());
+        string.IsNullOrWhiteSpace(phone) ? ""
+            : PhoneNumbers.Normalize(phone, PhoneNumbers.DefaultCountry) ?? new string(phone.Where(char.IsDigit).ToArray());
+
+    // The email (when given) must be one mail can reach and the phone (when given) a valid number
+    // of its country — `country` is used for a number typed without +code. The phone comes back
+    // in the form it's stored in ("+243991234567").
+    public static AuthResultStatus? CheckFormat(string? email, string? phone, string? country, out string? storedPhone)
+    {
+        storedPhone = null;
+        if (email is not null && !EmailAddresses.IsValid(email)) return AuthResultStatus.InvalidEmail;
+        if (string.IsNullOrWhiteSpace(phone)) return null;
+        storedPhone = PhoneNumbers.Normalize(phone, country);
+        return storedPhone is null ? AuthResultStatus.InvalidPhone : null;
+    }
 
     public static string NormalizeName(string? name) => (name ?? "").Trim().ToLowerInvariant();
 

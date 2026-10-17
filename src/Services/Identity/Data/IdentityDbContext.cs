@@ -40,6 +40,8 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
             e.Property(x => x.IsApproved).HasColumnName("is_approved")
                 .HasDefaultValue(true);
             e.Property(x => x.DoctorId).HasColumnName("doctor_id");
+            // Existing accounts: no establishments (an assistant then works at all of the doctor's)
+            e.Property(x => x.ClinicIds).HasColumnName("clinic_ids").HasDefaultValueSql("'{}'::uuid[]");
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
 

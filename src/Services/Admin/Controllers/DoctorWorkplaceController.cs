@@ -3,6 +3,7 @@ using LandaDoc.Admin.Data;
 using LandaDoc.Admin.Services;
 using LandaDoc.Shared.DTOs;
 using LandaDoc.Shared.Models;
+using LandaDoc.Shared.Security;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -11,20 +12,27 @@ namespace LandaDoc.Admin.Controllers;
 
 // The establishments a doctor works at, editable by that doctor from the Doctor app's
 // Workplace page. A doctor can only see and change clinics linked to their own profile.
+// Their assistants can read them (only their own establishments, when limited to some) to
+// name the places on the schedule and the agenda.
 [ApiController]
 [Route("api/doctors/me/workplaces")]
-[Authorize(Roles = "Doctor")]
+[Authorize]
 public class DoctorWorkplaceController(AdminDbContext db, IClinicService clinics) : ControllerBase
 {
     [HttpGet]
+    [Authorize(Roles = DoctorAssistants.DoctorAndAssistant)]
     public async Task<IActionResult> GetMine()
     {
         var profile = await MyProfileAsync();
         if (profile is null) return NotFound();
-        return Ok(profile.Clinics.OrderBy(c => c.Name).Select(MapToDto));
+        var limitedTo = DoctorAssistants.ClinicIdsOf(User);
+        return Ok(profile.Clinics
+            .Where(c => limitedTo is null || limitedTo.Contains(c.Id))
+            .OrderBy(c => c.Name).Select(MapToDto));
     }
 
     [HttpPut("{clinicId:guid}")]
+    [Authorize(Roles = "Doctor")]
     public async Task<IActionResult> Update(Guid clinicId, [FromBody] UpdateWorkplaceRequest req)
     {
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
@@ -56,7 +64,8 @@ public class DoctorWorkplaceController(AdminDbContext db, IClinicService clinics
 
     private async Task<Models.DoctorProfile?> MyProfileAsync()
     {
-        var userId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
+        // The doctor themselves, or the doctor an assistant works for
+        var userId = DoctorAssistants.DoctorIdOf(User);
         return await db.DoctorProfiles.Include(d => d.Clinics).FirstOrDefaultAsync(d => d.UserId == userId);
     }
 

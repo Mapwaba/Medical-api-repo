@@ -29,7 +29,9 @@ public record CreateAppointmentRequest(
 [Required] Guid DoctorId,
 [Required] DateTime SlotStart,
 string? Motif,
-Guid? BookForPatientId); // null => booking for self; otherwise a family member/dependent the caller is authorized for
+Guid? BookForPatientId, // null => booking for self; otherwise a family member/dependent the caller is authorized for
+// The establishment the patient chose among those the doctor works at (null: not chosen, e.g. an older app)
+Guid? ClinicId = null);
 public record UpdateStatusRequest([Required] string Status);
 public record RescheduleRequest([Required] DateTime SlotStart);
 public record DoctorAppointmentCountDto(Guid DoctorId, int Count);

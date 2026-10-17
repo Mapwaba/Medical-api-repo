@@ -41,7 +41,8 @@ public class AppointmentsController(IAppointmentService appointments, ILogger<Ap
         };
     }
 
-    // A doctor's assistant gets their doctor's appointments
+    // A doctor's assistant gets their doctor's appointments — at their own establishments only,
+    // when the doctor limited them to some (appointments not tied to one stay visible)
     [HttpGet("mine")]
     [Authorize]
     public async Task<IActionResult> GetMine()
@@ -49,7 +50,8 @@ public class AppointmentsController(IAppointmentService appointments, ILogger<Ap
         var mine = User.IsInRole(DoctorAssistants.Role)
             ? await appointments.GetMineAsync(DoctorAssistants.DoctorIdOf(User), "Doctor")
             : await appointments.GetMineAsync(Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!), User.FindFirstValue(ClaimTypes.Role)!);
-        return Ok(mine.Select(MapToDto));
+        var clinics = DoctorAssistants.ClinicIdsOf(User);
+        return Ok(mine.Where(a => DoctorAssistants.CanSee(clinics, a.ClinicId)).Select(MapToDto));
     }
 
     // Admin reports: every appointment whose slot falls in [from, to) (dates in the clinics' clock,
@@ -74,7 +76,7 @@ public class AppointmentsController(IAppointmentService appointments, ILogger<Ap
         var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         var assistantsDoctor = User.IsInRole(DoctorAssistants.Role) ? DoctorAssistants.DoctorIdOf(User) : (Guid?)null;
         if (callerId != appt.PatientId && callerId != appt.DoctorId && callerId != appt.BookedByUserId
-            && assistantsDoctor != appt.DoctorId)
+            && !(assistantsDoctor == appt.DoctorId && DoctorAssistants.CanSee(DoctorAssistants.ClinicIdsOf(User), appt.ClinicId)))
             return Forbid();
 
         return Ok(MapToDto(appt));

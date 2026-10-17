@@ -83,6 +83,10 @@ namespace LandaDoc.Availability.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
+                    b.Property<Guid?>("ClinicId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("clinic_id");
+
                     b.Property<TimeOnly>("CloseTime")
                         .HasColumnType("time without time zone")
                         .HasColumnName("close_time");

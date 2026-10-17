@@ -52,6 +52,9 @@ public class AuthService(
 
     public async Task<AuthResult> RegisterPatientAsync(RegisterPatientRequest req)
     {
+        if (AccountUniqueness.CheckFormat(req.Email, req.Phone, req.Country, out var phone) is { } badFormat)
+            return new AuthResult(badFormat);
+
         var conflict = await AccountUniqueness.FindConflictAsync(
             db, req.Email, req.Phone, req.FirstName, req.LastName, UserRole.Patient);
         if (conflict is not null) return new AuthResult(conflict.Value);
@@ -65,7 +68,7 @@ public class AuthService(
             Role = UserRole.Patient,
             FirstName = req.FirstName.Trim(),
             LastName = req.LastName.Trim(),
-            Phone = string.IsNullOrWhiteSpace(req.Phone) ? null : req.Phone.Trim(),
+            Phone = phone,
             DateOfBirth = req.DateOfBirth,
             Gender = string.IsNullOrEmpty(req.Gender) ? null : gender,
             Country = CountryCode(req.Country),
@@ -98,6 +101,8 @@ public class AuthService(
     {
         var weak = PasswordPolicy.Check(req.Password, req.FirstName, req.LastName, req.Email);
         if (weak.Count > 0) return new AuthResult(AuthResultStatus.WeakPassword, FailedRules: weak);
+        if (AccountUniqueness.CheckFormat(req.Email, req.Phone, req.Country, out var phone) is { } badFormat)
+            return new AuthResult(badFormat);
 
         var conflict = await AccountUniqueness.FindConflictAsync(
             db, req.Email, req.Phone, req.FirstName, req.LastName, UserRole.Doctor);
@@ -110,7 +115,7 @@ public class AuthService(
             Role = UserRole.Doctor,
             FirstName = req.FirstName.Trim(),
             LastName = req.LastName.Trim(),
-            Phone = string.IsNullOrWhiteSpace(req.Phone) ? null : req.Phone.Trim(),
+            Phone = phone,
             Country = CountryCode(req.Country),
             Province = Clean(req.Province),
             City = Clean(req.City),
@@ -164,7 +169,14 @@ public class AuthService(
         if (user is null) return new UpdateMeResult(AuthResultStatus.InvalidCredentials, null);
 
         // Only check what changes, so someone who already shares a value can still save other fields
+        // (and a number saved before numbers were checked stays as it is until it's changed)
         var phoneChanged = AccountUniqueness.NormalizePhone(req.Phone) != AccountUniqueness.NormalizePhone(user.Phone);
+        string? newPhone = user.Phone;
+        if (phoneChanged)
+        {
+            if (AccountUniqueness.CheckFormat(null, req.Phone, user.Country, out newPhone) is { } badFormat)
+                return new UpdateMeResult(badFormat, null);
+        }
         var nameChanged = AccountUniqueness.NormalizeName(req.FirstName) != AccountUniqueness.NormalizeName(user.FirstName)
             || AccountUniqueness.NormalizeName(req.LastName) != AccountUniqueness.NormalizeName(user.LastName);
         var conflict = await AccountUniqueness.FindConflictAsync(db, null,
@@ -175,7 +187,7 @@ public class AuthService(
 
         user.FirstName = req.FirstName.Trim();
         user.LastName = req.LastName.Trim();
-        user.Phone = string.IsNullOrWhiteSpace(req.Phone) ? null : req.Phone.Trim();
+        user.Phone = newPhone;
         user.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
         return new UpdateMeResult(AuthResultStatus.Success, MapToDto(user));
@@ -354,20 +366,24 @@ public class AuthService(
         var weak = PasswordPolicy.Check(req.Password, req.FirstName, req.LastName, req.Email);
         if (weak.Count > 0) return new AssistantResult(AuthResultStatus.WeakPassword, FailedRules: weak);
 
+        var doctor = await db.Users.FirstAsync(u => u.Id == doctorId);
+        if (AccountUniqueness.CheckFormat(req.Email, req.Phone, doctor.Country, out var phone) is { } badFormat)
+            return new AssistantResult(badFormat);
+
         // Email and phone are unique across all accounts; the same name may work for two doctors
         var conflict = await AccountUniqueness.FindConflictAsync(db, req.Email, req.Phone, null, null, UserRole.Assistant);
         if (conflict is not null) return new AssistantResult(conflict.Value);
 
-        var doctor = await db.Users.FirstAsync(u => u.Id == doctorId);
         var user = new User
         {
             Email = req.Email.Trim(),
             PasswordHash = hasher.Hash(req.Password),
             Role = UserRole.Assistant,
             DoctorId = doctorId,
+            ClinicIds = (req.ClinicIds ?? []).Distinct().ToList(),
             FirstName = req.FirstName.Trim(),
             LastName = req.LastName.Trim(),
-            Phone = string.IsNullOrWhiteSpace(req.Phone) ? null : req.Phone.Trim(),
+            Phone = phone,
             Country = doctor.Country, // works where the doctor works
             IsActive = true,
             IsApproved = true
@@ -390,6 +406,19 @@ public class AuthService(
 
     // Deletes the assistant's account (their sessions end with it). False when it isn't one of
     // this doctor's assistants.
+    // Which of the doctor's establishments an assistant works at (empty = all). It takes effect
+    // in the assistant's next token, within a quarter of an hour at most.
+    public async Task<UserDto?> SetAssistantClinicsAsync(Guid doctorId, Guid assistantId, List<Guid> clinicIds)
+    {
+        var assistant = await db.Users.FirstOrDefaultAsync(u =>
+            u.Id == assistantId && u.Role == UserRole.Assistant && u.DoctorId == doctorId);
+        if (assistant is null) return null;
+        assistant.ClinicIds = clinicIds.Distinct().ToList();
+        assistant.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+        return MapToDto(assistant);
+    }
+
     public async Task<bool> RemoveAssistantAsync(Guid doctorId, Guid assistantId)
     {
         var assistant = await db.Users.FirstOrDefaultAsync(u =>
@@ -403,7 +432,8 @@ public class AuthService(
 
     private async Task<AuthResponse> IssueTokensAsync(User user, bool includeProfile)
     {
-        var accessToken = tokens.GenerateAccessToken(user.Id, user.Email, user.Role.ToString(), user.Country, user.DoctorId);
+        var accessToken = tokens.GenerateAccessToken(user.Id, user.Email, user.Role.ToString(), user.Country, user.DoctorId,
+            user.Role == UserRole.Assistant ? user.ClinicIds : null);
         var refreshToken = tokens.GenerateRefreshToken();
 
         db.RefreshTokens.Add(new RefreshToken
@@ -423,5 +453,6 @@ public class AuthService(
         user.Id, user.Email, user.Role.ToString(),
         user.FirstName ?? "", user.LastName ?? "", user.Phone, user.AvatarUrl, null,
         user.IsApproved, user.IsActive, user.DateOfBirth, user.Gender?.ToString(),
-        user.Country, user.Province, user.City, user.PostalCode, user.IdNumber);
+        user.Country, user.Province, user.City, user.PostalCode, user.IdNumber,
+        ClinicIds: user.Role == UserRole.Assistant ? user.ClinicIds : null);
 }
