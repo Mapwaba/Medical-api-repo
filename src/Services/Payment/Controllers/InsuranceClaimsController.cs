@@ -32,6 +32,29 @@ public class InsuranceClaimsController(PaymentDbContext db, IPublishEndpoint bus
         return Ok(claims.Select(MapToDto));
     }
 
+    // The numbers next to the menus (see InsuranceClaimCountsDto): the doctor's claims to review
+    // and awaiting the insurer, or the patient's claims waiting for the doctor's answer
+    [HttpGet("counts")]
+    [Authorize]
+    public async Task<IActionResult> GetCounts()
+    {
+        if (User.IsInRole("Doctor") || User.IsInRole(DoctorAssistants.Role))
+        {
+            var doctorId = DoctorAssistants.DoctorIdOf(User);
+            var mine = db.InsuranceClaims.Where(c => c.DoctorId == doctorId);
+            return Ok(new InsuranceClaimCountsDto(
+                await mine.CountAsync(c => c.Status == InsuranceClaimStatus.Submitted),
+                await mine.CountAsync(c => c.Status == InsuranceClaimStatus.Approved),
+                0));
+        }
+
+        var callerId = CallerId();
+        var bookedForOthers = db.Payments.Where(p => p.BookedByUserId == callerId).Select(p => p.AppointmentId);
+        var waiting = await db.InsuranceClaims.CountAsync(c => c.Status == InsuranceClaimStatus.Submitted
+            && (c.PatientId == callerId || bookedForOthers.Contains(c.AppointmentId)));
+        return Ok(new InsuranceClaimCountsDto(0, 0, waiting));
+    }
+
     // The latest claim for an appointment (a declined claim can be followed by a new one)
     [HttpGet("by-appointment/{appointmentId:guid}")]
     [Authorize]

@@ -104,3 +104,8 @@ public record MarkRefundSentRequest(
 // currency: "debit" wallets receive what patients pay, "credit" wallets fund payouts (a payout
 // fails when its credit wallet is short).
 public record MobileMoneyWalletDto(string Operator, string Currency, string WalletType, decimal Amount);
+
+// The numbers next to the menus. A doctor (or their assistant): claims still to review (declined
+// automatically if not answered in time) and approved claims the insurer hasn't paid yet. A
+// patient: their claims (or those they filed for family) still waiting for the doctor's answer.
+public record InsuranceClaimCountsDto(int ToReview, int AwaitingInsurer, int Waiting);
