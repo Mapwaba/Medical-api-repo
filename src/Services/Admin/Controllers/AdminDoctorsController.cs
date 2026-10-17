@@ -16,6 +16,10 @@ public class AdminDoctorsController(IDoctorProfileService doctors, ILogger<Admin
     public async Task<IActionResult> GetAll([FromQuery] DoctorApprovalStatus? status) =>
         Ok((await doctors.GetAllAsync(status)).Select(MapToDto));
 
+    // The doctors waiting for approval, for the bell at the top of the Admin website
+    [HttpGet("pending")]
+    public async Task<IActionResult> GetPending() => Ok(await doctors.GetPendingAsync());
+
     [HttpGet("{id:guid}")]
     public async Task<IActionResult> GetById(Guid id)
     {

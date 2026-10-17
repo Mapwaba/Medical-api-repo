@@ -97,6 +97,8 @@ builder.Services.AddMassTransit(x =>
         .Endpoint(e => e.Name = "notification-refund-completed");
     x.AddConsumer<PasswordResetRequestedConsumer>()
         .Endpoint(e => e.Name = "notification-password-reset-requested");
+    x.AddConsumer<DoctorAwaitingApprovalConsumer>()
+        .Endpoint(e => e.Name = "notification-doctor-awaiting-approval");
     x.UsingRabbitMq((ctx, cfg) =>
     {
         cfg.Host(builder.Configuration["RabbitMq:Host"], ushort.Parse(builder.Configuration["RabbitMq:Port"] ?? "5672"), builder.Configuration["RabbitMq:VirtualHost"] ?? "/", h =>

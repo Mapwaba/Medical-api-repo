@@ -16,6 +16,14 @@ public class DoctorProfileService(AdminDbContext db, IPublishEndpoint bus) : IDo
             .OrderBy(d => d.LastName)
             .ToListAsync();
 
+    // Oldest first: the doctor who has waited longest is at the top of the admin's bell
+    public Task<List<PendingDoctorDto>> GetPendingAsync() =>
+        db.DoctorProfiles
+            .Where(d => d.Status == DoctorApprovalStatus.Pending)
+            .OrderBy(d => d.CreatedAt)
+            .Select(d => new PendingDoctorDto(d.Id, d.FirstName, d.LastName, d.Specialty, d.CreatedAt))
+            .ToListAsync();
+
     public Task<Models.DoctorProfile?> GetByIdAsync(Guid id) =>
         db.DoctorProfiles.Include(d => d.Clinics).FirstOrDefaultAsync(d => d.Id == id);
 
@@ -53,6 +61,9 @@ public class DoctorProfileService(AdminDbContext db, IPublishEndpoint bus) : IDo
 
         if (autoApprove)
             await PublishApprovedEventAsync(profile);
+        else
+            await bus.Publish(new DoctorAwaitingApprovalEvent(
+                profile.Id, profile.UserId, profile.FirstName, profile.LastName, profile.Specialty, profile.CreatedAt));
 
         return new DoctorProfileResult(DoctorProfileResultStatus.Success, profile);
     }

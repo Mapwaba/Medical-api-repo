@@ -17,6 +17,7 @@ public record DoctorProfileResult(DoctorProfileResultStatus Status, Models.Docto
 public interface IDoctorProfileService
 {
     Task<List<Models.DoctorProfile>> GetAllAsync(DoctorApprovalStatus? status);
+    Task<List<PendingDoctorDto>> GetPendingAsync();
     Task<Models.DoctorProfile?> GetByIdAsync(Guid id);
     Task<Models.DoctorProfile?> GetByUserIdAsync(Guid userId);
     Task<DoctorProfileResult> CreateAsync(CreateDoctorProfileRequest req, bool autoApprove = false);

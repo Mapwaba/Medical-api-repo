@@ -26,6 +26,9 @@ public record DoctorProfileDto(
     string? PhotoDataUrl = null
 );
 
+// A doctor waiting for approval, as listed under the Admin website's bell (no photo, so it stays light)
+public record PendingDoctorDto(Guid Id, string FirstName, string LastName, string Specialty, DateTime CreatedAt);
+
 public record SuspendDoctorRequest(string? Reason);
 
 public record DoctorSearchResultDto(
