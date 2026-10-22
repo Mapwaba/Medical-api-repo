@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using LandaDoc.Admin.Services;
+using LandaDoc.Shared.Contact;
 using LandaDoc.Shared.DTOs;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -36,7 +37,8 @@ public class ClinicsController(IClinicService clinics, ILogger<ClinicsController
     public async Task<IActionResult> Create([FromBody] CreateClinicRequest req)
     {
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
-        var clinic = await clinics.CreateAsync(req);
+        if (!PhoneNumbers.TryAccept(req.Phone, null, out var phone)) return BadRequest(PhoneError());
+        var clinic = await clinics.CreateAsync(req with { Phone = phone });
         log.LogInformation("Clinic {ClinicId} ({ClinicName}, {City}) created by admin {AdminId}",
             clinic.Id, clinic.Name, clinic.City, User.FindFirstValue(ClaimTypes.NameIdentifier));
         return StatusCode(201, MapToDto(clinic));
@@ -46,6 +48,14 @@ public class ClinicsController(IClinicService clinics, ILogger<ClinicsController
     [Authorize(Roles = "Admin")]
     public async Task<IActionResult> Update(Guid id, [FromBody] UpdateClinicRequest req)
     {
+        // null leaves the phone as it is, "" clears it
+        if (req.Phone is not null)
+        {
+            var existing = await clinics.GetByIdAsync(id);
+            if (existing is null) return NotFound();
+            if (!PhoneNumbers.TryAccept(req.Phone, existing.Phone, out var phone)) return BadRequest(PhoneError());
+            req = req with { Phone = phone ?? "" };
+        }
         var clinic = await clinics.UpdateAsync(id, req);
         if (clinic is not null)
             log.LogInformation("Clinic {ClinicId} ({ClinicName}) updated by admin {AdminId}",
@@ -71,6 +81,9 @@ public class ClinicsController(IClinicService clinics, ILogger<ClinicsController
             id, adminId, result.Doctors);
         return Ok(result);
     }
+
+    // 400 with "code" phone_invalid, like Identity's, so the forms can mark the field
+    internal static object PhoneError() => new { error = "This phone number isn't valid for its country", code = "phone_invalid" };
 
     private static ClinicDto MapToDto(Models.Clinic c) =>
         new(c.Id, c.Name, c.Type, c.Address, c.City, c.Phone, c.CreatedAt, c.IsActive);

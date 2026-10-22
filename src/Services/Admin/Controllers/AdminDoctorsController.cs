@@ -32,6 +32,7 @@ public class AdminDoctorsController(IDoctorProfileService doctors, ILogger<Admin
     {
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
         if (BadPhoto(req.PhotoDataUrl)) return BadRequest(PhotoError());
+        if (BadLicense(req.LicenseNumber)) return BadRequest(LicenseError());
         var result = await doctors.CreateAsync(req, autoApprove: true);
         if (result.Status == DoctorProfileResultStatus.Success)
             log.LogInformation("Doctor profile {DoctorProfileId} created and approved by admin {AdminId} for account {UserId}",
@@ -56,6 +57,7 @@ public class AdminDoctorsController(IDoctorProfileService doctors, ILogger<Admin
         if (BadPhoto(req.PhotoDataUrl)) return BadRequest(PhotoError());
         var profile = await doctors.GetByIdAsync(id);
         if (profile is null) return NotFound();
+        if (BadLicense(req.LicenseNumber, profile.LicenseNumber)) return BadRequest(LicenseError());
         var before = MapToDto(profile);   // snapshot: the service updates this same tracked object
 
         var result = await doctors.UpdateOwnAsync(profile.UserId, req);
@@ -124,6 +126,13 @@ public class AdminDoctorsController(IDoctorProfileService doctors, ILogger<Admin
     internal static bool BadPhoto(string? photoDataUrl) => photoDataUrl is not null && !ProfilePhoto.IsValid(photoDataUrl);
 
     internal static object PhotoError() => new { error = "The photo must be a JPEG, PNG or WebP image of 200 KB at most", code = "photo_invalid" };
+
+    // A licence number sent must be 5 digits (LicenseNumbers); blank clears it, and one saved
+    // before the rule may be sent back unchanged
+    internal static bool BadLicense(string? sent, string? current = null) =>
+        !string.IsNullOrWhiteSpace(sent) && sent.Trim() != current?.Trim() && !LicenseNumbers.IsValid(sent);
+
+    internal static object LicenseError() => new { error = "The licence number must be exactly 5 digits", code = "license_invalid" };
 
     internal static DoctorProfileDto MapToDto(Models.DoctorProfile d) => new(
         d.Id, d.UserId, d.FirstName, d.LastName, d.Specialty, d.Bio, d.LicenseNumber,

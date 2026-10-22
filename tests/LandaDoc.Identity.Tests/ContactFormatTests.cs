@@ -31,6 +31,32 @@ public class ContactFormatTests
     public void Invalid_numbers_are_refused(string input, string? country) =>
         Assert.Null(PhoneNumbers.Normalize(input, country));
 
+    // Clinic, workplace and insurer phones: blank clears, an old unchecked number may stay, a new one must be valid
+    [Theory]
+    [InlineData("", "081 old", true, null)]
+    [InlineData("081 old", "081 old", true, "081 old")]
+    [InlineData("0991234567", "081 old", true, "+243991234567")]
+    [InlineData("0991234567", null, true, "+243991234567")]
+    [InlineData("12345", null, false, null)]
+    public void Form_numbers_are_accepted_kept_or_refused(string input, string? stored, bool accepted, string? value)
+    {
+        Assert.Equal(accepted, PhoneNumbers.TryAccept(input, stored, out var result));
+        Assert.Equal(value, result);
+    }
+
+    // Mobile money charges Congolese accounts; FreshPay's sandbox numbers included
+    [Theory]
+    [InlineData("0810000001", true)]
+    [InlineData("0840000001", true)]
+    [InlineData("0970000001", true)]
+    [InlineData("+243 991 234 567", true)]
+    [InlineData("+33 6 12 34 56 78", false)]
+    [InlineData("+254712345678", false)]
+    [InlineData("12345", false)]
+    [InlineData("", false)]
+    public void Mobile_money_takes_Congolese_numbers_only(string input, bool drc) =>
+        Assert.Equal(drc, PhoneNumbers.IsDrcNumber(input));
+
     [Fact]
     public void Every_country_in_the_list_gives_an_example_that_passes_its_own_check()
     {

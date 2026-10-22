@@ -73,6 +73,26 @@ public static partial class PhoneNumbers
 
     public static bool IsValid(string? input, string? country = null) => Normalize(input, country) is not null;
 
+    // A number sent with a form, as it should be stored: blank clears it (null), the number
+    // already stored is kept as it is (one saved before numbers were checked), any other must be
+    // valid and is stored in international form. False when it isn't valid.
+    public static bool TryAccept(string? input, string? stored, out string? value, string? country = null)
+    {
+        value = null;
+        if (string.IsNullOrWhiteSpace(input)) return true;
+        if (stored is not null && input.Trim() == stored.Trim())
+        {
+            value = stored;
+            return true;
+        }
+        value = Normalize(input, country);
+        return value is not null;
+    }
+
+    // A Congolese number, the only kind DRC mobile money (M-Pesa, Airtel, Orange, Africell) can charge
+    public static bool IsDrcNumber(string? input) =>
+        Normalize(input, DefaultCountry)?.StartsWith($"+{RuleOf(DefaultCountry)!.CallingCode}", StringComparison.Ordinal) == true;
+
     // The national number as stored after the calling code: the digits as given when they are
     // valid, else without the national prefix (the 0 people dial at home), else null
     private static string? NationalNumberOf(PhoneRule rule, string digits)

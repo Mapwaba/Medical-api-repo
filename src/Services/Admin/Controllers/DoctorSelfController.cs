@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using LandaDoc.Admin.Services;
 using LandaDoc.Shared.DTOs;
+using LandaDoc.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -26,6 +27,8 @@ public class DoctorSelfController(IDoctorProfileService doctors, IConfiguration 
         // Patients choose their doctor partly by face: a doctor can't set up a profile without a photo
         if (req.PhotoDataUrl is null) return BadRequest(PhotoRequired());
         if (AdminDoctorsController.BadPhoto(req.PhotoDataUrl)) return BadRequest(AdminDoctorsController.PhotoError());
+        // LandaDoc checks the licence before approving, so a doctor applies with one
+        if (!LicenseNumbers.IsValid(req.LicenseNumber)) return BadRequest(AdminDoctorsController.LicenseError());
         var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
         var fullReq = new CreateDoctorProfileRequest(
@@ -60,6 +63,11 @@ public class DoctorSelfController(IDoctorProfileService doctors, IConfiguration 
         // A doctor from before photos were required adds one the next time they save their profile
         if (existing is not null && existing.PhotoDataUrl is null && req.PhotoDataUrl is null)
             return BadRequest(PhotoRequired());
+        // A doctor can change their licence number but not remove it (an admin can)
+        if (existing is not null && req.LicenseNumber is not null
+            && (AdminDoctorsController.BadLicense(req.LicenseNumber, existing.LicenseNumber)
+                || (string.IsNullOrWhiteSpace(req.LicenseNumber) && existing.LicenseNumber is not null)))
+            return BadRequest(AdminDoctorsController.LicenseError());
 
         var result = await doctors.UpdateOwnAsync(callerId, req);
         if (result.Status == DoctorProfileResultStatus.Success && before is not null)

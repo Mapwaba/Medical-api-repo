@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using LandaDoc.Admin.Data;
 using LandaDoc.Admin.Services;
+using LandaDoc.Shared.Contact;
 using LandaDoc.Shared.DTOs;
 using LandaDoc.Shared.Models;
 using LandaDoc.Shared.Security;
@@ -47,9 +48,10 @@ public class DoctorWorkplaceController(AdminDbContext db, IClinicService clinics
         if (clinic is null) return NotFound();
         // A doctor waiting for approval (or suspended) can't change a clinic that others rely on
         if (profile!.Status != DoctorApprovalStatus.Approved) return NotApproved();
+        if (!PhoneNumbers.TryAccept(req.Phone, clinic.Phone, out var phone)) return BadRequest(ClinicsController.PhoneError());
 
         clinic.Address = Blank(req.Address);
-        clinic.Phone = Blank(req.Phone);
+        clinic.Phone = phone;
         clinic.Email = Blank(req.Email);
         clinic.Website = Blank(req.Website);
         clinic.Description = Blank(req.Description);

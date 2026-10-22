@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using LandaDoc.Payment.Data;
+using LandaDoc.Shared.Contact;
 using LandaDoc.Shared.DTOs;
 using LandaDoc.Shared.Security;
 using Microsoft.AspNetCore.Authorization;
@@ -33,6 +34,7 @@ public class InsurersController(PaymentDbContext db, ILogger<InsurersController>
     {
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
 
+        if (!PhoneNumbers.TryAccept(req.Phone, null, out var phone)) return BadRequest(PhoneError());
         var name = req.Name.Trim();
         if (await NameTakenAsync(name, null))
             return Conflict(new { error = "An insurer with this name already exists" });
@@ -40,7 +42,7 @@ public class InsurersController(PaymentDbContext db, ILogger<InsurersController>
         var insurer = new Models.Insurer
         {
             Name = name,
-            Phone = Clean(req.Phone),
+            Phone = phone,
             Email = Clean(req.Email),
             IsActive = req.IsActive,
         };
@@ -61,6 +63,7 @@ public class InsurersController(PaymentDbContext db, ILogger<InsurersController>
 
         var insurer = await db.Insurers.FindAsync(id);
         if (insurer is null) return NotFound();
+        if (!PhoneNumbers.TryAccept(req.Phone, insurer.Phone, out var phone)) return BadRequest(PhoneError());
 
         var name = req.Name.Trim();
         if (await NameTakenAsync(name, id))
@@ -68,7 +71,7 @@ public class InsurersController(PaymentDbContext db, ILogger<InsurersController>
 
         // Existing claims keep the name they were made under (InsuranceClaim.InsurerName)
         insurer.Name = name;
-        insurer.Phone = Clean(req.Phone);
+        insurer.Phone = phone;
         insurer.Email = Clean(req.Email);
         insurer.IsActive = req.IsActive;
         await db.SaveChangesAsync();
@@ -177,6 +180,9 @@ public class InsurersController(PaymentDbContext db, ILogger<InsurersController>
     private Guid DoctorId() => Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    // 400 with "code" phone_invalid, like Identity's, so the form can mark the field
+    internal static object PhoneError() => new { error = "This phone number isn't valid for its country", code = "phone_invalid" };
 
     private static InsurerDto MapToDto(Models.Insurer i) => new(i.Id, i.Name, i.Phone, i.Email, i.IsActive);
 }

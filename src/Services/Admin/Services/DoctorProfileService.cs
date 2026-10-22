@@ -48,7 +48,7 @@ public class DoctorProfileService(AdminDbContext db, IPublishEndpoint bus) : IDo
             LastName = req.LastName,
             Specialty = req.Specialty,
             Bio = req.Bio,
-            LicenseNumber = req.LicenseNumber,
+            LicenseNumber = string.IsNullOrWhiteSpace(req.LicenseNumber) ? null : req.LicenseNumber.Trim(),
             ConsultationFee = req.ConsultationFee,
             PhotoDataUrl = req.PhotoDataUrl,
             Clinics = clinics,

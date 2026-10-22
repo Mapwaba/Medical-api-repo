@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using LandaDoc.Payment.Data;
 using LandaDoc.Payment.Services;
+using LandaDoc.Shared.Contact;
 using LandaDoc.Shared.DTOs;
 using LandaDoc.Shared.Events;
 using LandaDoc.Shared.Models;
@@ -336,6 +337,10 @@ public class PaymentsController(
         {
             return BadRequest(new { error = "Phone number, operator, and full name are required for mobile money" });
         }
+        // Mobile money here is Congolese: the number must be a valid DRC one
+        if (!PhoneNumbers.IsDrcNumber(request.PhoneNumber))
+            return BadRequest(new { error = "Enter a valid Congolese (+243) mobile money number", code = "phone_invalid" });
+        var phoneNumber = PhoneNumbers.Normalize(request.PhoneNumber, PhoneNumbers.DefaultCountry)!;
 
         var nameParts = request.PatientFullName.Trim().Split(' ', 2);
         var firstName = nameParts[0];
@@ -349,7 +354,7 @@ public class PaymentsController(
         var reference = $"{payment.Id:N}_{Guid.NewGuid():N}";
 
         var result = await moko.InitiateDebitAsync(
-            reference, payment.GrossAmount, request.PhoneNumber, request.Operator.Value,
+            reference, payment.GrossAmount, phoneNumber, request.Operator.Value,
             firstName, lastName, email, $"{callbackBase}/api/payments/webhook/moko");
 
         if (!result.Success)
@@ -366,7 +371,7 @@ public class PaymentsController(
             Reference = reference,
             ProviderTransactionId = result.TransactionId,
             Operator = request.Operator.Value,
-            PhoneNumber = request.PhoneNumber.Trim(),
+            PhoneNumber = phoneNumber,
             PayerName = request.PatientFullName.Trim(),
             Amount = payment.GrossAmount,
         });
