@@ -126,8 +126,10 @@ The first admin is created (or promoted) at startup; the web apps can't create a
 **Availability** and **Search** also need:
 
 ```
-ConnectionStrings__Redis="${{Redis.REDIS_URL}}"
+ConnectionStrings__Redis="${{Redis.RAILWAY_PRIVATE_DOMAIN}}:6379,password=${{Redis.REDIS_PASSWORD}}"
 ```
+
+Use this form, not `${{Redis.REDIS_URL}}`: with the `redis://` address, Redis refused the password (`WRONGPASS invalid username-password pair` in the service's logs, and every search or free-times request failed with error 500 while `/health` still said healthy). If the Redis service's variable is called `REDISPASSWORD`, use that name.
 
 **Review** also needs:
 
