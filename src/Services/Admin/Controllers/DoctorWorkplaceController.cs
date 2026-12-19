@@ -49,6 +49,7 @@ public class DoctorWorkplaceController(AdminDbContext db, IClinicService clinics
         // A doctor waiting for approval (or suspended) can't change a clinic that others rely on
         if (profile!.Status != DoctorApprovalStatus.Approved) return NotApproved();
         if (!PhoneNumbers.TryAccept(req.Phone, clinic.Phone, out var phone)) return BadRequest(ClinicsController.PhoneError());
+        if (!ClinicsController.LocationAccepted(req.Latitude, req.Longitude)) return BadRequest(ClinicsController.LocationError());
 
         clinic.Address = Blank(req.Address);
         clinic.Phone = phone;
@@ -56,6 +57,8 @@ public class DoctorWorkplaceController(AdminDbContext db, IClinicService clinics
         clinic.Website = Blank(req.Website);
         clinic.Description = Blank(req.Description);
         clinic.LogoDataUrl = Blank(req.LogoDataUrl);
+        clinic.Latitude = req.Latitude;
+        clinic.Longitude = req.Longitude;
 
         // Goes through the clinic service (same tracked entity) so name/city/address changes are
         // saved together with the fields above and published to Search like an admin edit.
@@ -77,5 +80,5 @@ public class DoctorWorkplaceController(AdminDbContext db, IClinicService clinics
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static WorkplaceDto MapToDto(Models.Clinic c) =>
-        new(c.Id, c.Name, c.Type, c.Address, c.City, c.Phone, c.Email, c.Website, c.Description, c.LogoDataUrl);
+        new(c.Id, c.Name, c.Type, c.Address, c.City, c.Phone, c.Email, c.Website, c.Description, c.LogoDataUrl, c.Latitude, c.Longitude);
 }

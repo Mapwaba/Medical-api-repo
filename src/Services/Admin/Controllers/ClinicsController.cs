@@ -2,6 +2,7 @@ using System.Security.Claims;
 using LandaDoc.Admin.Services;
 using LandaDoc.Shared.Contact;
 using LandaDoc.Shared.DTOs;
+using LandaDoc.Shared.Models;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -38,6 +39,7 @@ public class ClinicsController(IClinicService clinics, ILogger<ClinicsController
     {
         if (!ModelState.IsValid) return ValidationProblem(ModelState);
         if (!PhoneNumbers.TryAccept(req.Phone, null, out var phone)) return BadRequest(PhoneError());
+        if (!LocationAccepted(req.Latitude, req.Longitude)) return BadRequest(LocationError());
         var clinic = await clinics.CreateAsync(req with { Phone = phone });
         log.LogInformation("Clinic {ClinicId} ({ClinicName}, {City}) created by admin {AdminId}",
             clinic.Id, clinic.Name, clinic.City, User.FindFirstValue(ClaimTypes.NameIdentifier));
@@ -48,6 +50,7 @@ public class ClinicsController(IClinicService clinics, ILogger<ClinicsController
     [Authorize(Roles = "Admin")]
     public async Task<IActionResult> Update(Guid id, [FromBody] UpdateClinicRequest req)
     {
+        if (!LocationAccepted(req.Latitude, req.Longitude)) return BadRequest(LocationError());
         // null leaves the phone as it is, "" clears it
         if (req.Phone is not null)
         {
@@ -85,6 +88,12 @@ public class ClinicsController(IClinicService clinics, ILogger<ClinicsController
     // 400 with "code" phone_invalid, like Identity's, so the forms can mark the field
     internal static object PhoneError() => new { error = "This phone number isn't valid for its country", code = "phone_invalid" };
 
+    // No position at all, or a real one (never half of one)
+    internal static bool LocationAccepted(double? latitude, double? longitude) =>
+        (latitude is null && longitude is null) || GeoLocations.IsValid(latitude, longitude);
+
+    internal static object LocationError() => new { error = "This position on the map isn't valid", code = "location_invalid" };
+
     private static ClinicDto MapToDto(Models.Clinic c) =>
-        new(c.Id, c.Name, c.Type, c.Address, c.City, c.Phone, c.CreatedAt, c.IsActive);
+        new(c.Id, c.Name, c.Type, c.Address, c.City, c.Phone, c.CreatedAt, c.IsActive, c.Latitude, c.Longitude);
 }

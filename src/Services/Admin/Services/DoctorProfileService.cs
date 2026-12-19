@@ -155,7 +155,7 @@ public class DoctorProfileService(AdminDbContext db, IPublishEndpoint bus) : IDo
             Bio: profile.Bio,
             ConsultationFee: profile.ConsultationFee,
             Clinics: profile.Clinics.Select(c => new ClinicDto(
-                c.Id, c.Name, c.Type, c.Address, c.City, c.Phone, c.CreatedAt)).ToList(),
+                c.Id, c.Name, c.Type, c.Address, c.City, c.Phone, c.CreatedAt, Latitude: c.Latitude, Longitude: c.Longitude)).ToList(),
             OccurredAt: DateTime.UtcNow,
             PhotoDataUrl: profile.PhotoDataUrl
         ));

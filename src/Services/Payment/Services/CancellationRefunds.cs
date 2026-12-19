@@ -13,12 +13,12 @@ namespace LandaDoc.Payment.Services;
 //  - paid by insurance: the claim is cancelled and the insurer never billed; a Refunded row takes
 //    the visit out of the doctor's figures.
 //  - paid by card or mobile money: a Refunded row for the refunded share (so the doctor's balance
-//    drops at once) and a Refund that sends it: Stripe for a card, FreshPay's "credit" to the
+//    drops at once) and a Refund that sends it: Stripe for a card, a Makuta "btoc" transfer to the
 //    number that paid for mobile money. Whatever can't go automatically waits as ToSendByHand
 //    for an admin.
 public class CancellationRefunds(
     PaymentDbContext db,
-    IMokoAfrikaClient moko,
+    IMakutaClient makuta,
     IStripeRefunds stripe,
     IPublishEndpoint bus,
     IConfiguration cfg,
@@ -29,7 +29,14 @@ public class CancellationRefunds(
 
     public static string CancelledRef(Guid appointmentId) => $"{CancelledMarker}{appointmentId:N}";
 
-    // Our FreshPay references for refunds ("rf_<refund id N>_<n>"), told apart from payment
+    // Whether the booking whose latest ledger row this is still waits for payment: Pending, or
+    // after a failed payment attempt (the patient may try again until the time to pay runs out) —
+    // but not once it was released or cancelled (the CancelledRef marker)
+    public static bool AwaitingPayment(Models.Payment latest) =>
+        latest.Status == PaymentStatus.Pending
+        || (latest.Status == PaymentStatus.Failed && latest.ProviderRef != CancelledRef(latest.AppointmentId));
+
+    // Our Makuta references for refunds ("rf_<refund id N>_<n>"), told apart from payment
     // prompts ("<payment id N>_<guid N>") in callbacks and by reconciliation
     public static bool IsRefundReference(string? reference) =>
         reference is not null && reference.StartsWith(RefundReferencePrefix, StringComparison.Ordinal);
@@ -53,7 +60,8 @@ public class CancellationRefunds(
             claim.UpdatedAt = DateTime.UtcNow;
         }
 
-        switch (latest.Status)
+        // Unpaid (never paid, or only failed attempts): close it like a Pending booking
+        switch (AwaitingPayment(latest) ? PaymentStatus.Pending : latest.Status)
         {
             case PaymentStatus.Pending:
                 db.Payments.Add(Row(latest, PaymentStatus.Failed, latest.GrossAmount, latest.PlatformFee, latest.Provider, CancelledRef(msg.AppointmentId)));
@@ -102,8 +110,21 @@ public class CancellationRefunds(
 
     private async Task CreateAndSendAsync(Models.Payment paid, int percent, CancellationToken ct)
     {
-        var amount = CancellationPolicy.Share(paid.GrossAmount, percent);
-        var fee = CancellationPolicy.Share(paid.PlatformFee, percent);
+        var provider = paid.Provider ?? PaymentProvider.Stripe;
+        // Mobile money / card through Makuta: the prompt that paid (its number gets the money back)
+        var attempt = provider is PaymentProvider.Makuta or PaymentProvider.MakutaCard
+            ? await db.MobileMoneyAttempts
+                .Where(a => a.ProviderTransactionId == paid.ProviderRef || a.Reference == paid.ProviderRef)
+                .FirstOrDefaultAsync(ct)
+            : null;
+
+        // A refund only gives back the doctor's fee (decided 2026-11-26). With fees on top of the
+        // price (MobileMoneyFees) LandaDoc keeps its 1% and Makuta its own fee: the share is of the
+        // price alone, all of it taken back from the doctor (no LandaDoc fee on it). Payments made
+        // before fees were on top: the share of what was paid, as it was.
+        var (basis, amount, fee) = attempt?.LandaDocFee is not null
+            ? (attempt.Amount, CancellationPolicy.Share(attempt.Amount, percent), 0m)
+            : (paid.GrossAmount, CancellationPolicy.Share(paid.GrossAmount, percent), CancellationPolicy.Share(paid.PlatformFee, percent));
         var refund = new Models.Refund
         {
             AppointmentId = paid.AppointmentId,
@@ -111,31 +132,25 @@ public class CancellationRefunds(
             PatientId = paid.PatientId,
             PaymentRowId = paid.Id,
             Amount = amount,
-            PaidAmount = paid.GrossAmount,
+            PaidAmount = basis,   // what the percentage applies to: the consultation fee
             Percent = percent,
-            Provider = paid.Provider ?? PaymentProvider.Stripe,
+            Provider = provider,
+            PhoneNumber = attempt?.PhoneNumber,
+            Operator = attempt?.Operator,
+            PayerName = attempt?.PayerName,
+            PayerEmail = attempt?.PayerEmail,
         };
-        if (refund.Provider == PaymentProvider.MokoAfrika)
-        {
-            // The prompt that paid: its number gets the money back
-            var attempt = await db.MobileMoneyAttempts
-                .Where(a => a.ProviderTransactionId == paid.ProviderRef || a.Reference == paid.ProviderRef)
-                .FirstOrDefaultAsync(ct);
-            refund.PhoneNumber = attempt?.PhoneNumber;
-            refund.Operator = attempt?.Operator;
-            refund.PayerName = attempt?.PayerName;
-        }
 
         db.Payments.Add(Row(paid, PaymentStatus.Refunded, amount, fee, refund.Provider, null));
         db.Refunds.Add(refund);
         if (!await SaveIgnoringDuplicateAsync(ct)) return;   // redelivered: the first one is on it
 
-        log.LogInformation("Refund {RefundId} of {Amount} ({Percent}% of {Paid}) for appointment {AppointmentId} by {Provider}",
-            refund.Id, amount, percent, paid.GrossAmount, paid.AppointmentId, refund.Provider);
+        log.LogInformation("Refund {RefundId} of {Amount} ({Percent}% of the consultation fee {Basis}; paid {Paid}) for appointment {AppointmentId} by {Provider}",
+            refund.Id, amount, percent, basis, paid.GrossAmount, paid.AppointmentId, refund.Provider);
         await SendAsync(refund, paid.ProviderRef, ct);
     }
 
-    // Admin: try the automatic refund again (after topping up FreshPay's credit wallet, say)
+    // Admin: try the automatic refund again (after topping up LandaDoc's Makuta balance, say)
     public async Task RetryAsync(Models.Refund refund, CancellationToken ct = default)
     {
         if (refund.Status != RefundStatus.ToSendByHand) return;
@@ -165,66 +180,66 @@ public class CancellationRefunds(
             return;
         }
 
-        // Mobile money: credited to the number that paid
-        if (string.IsNullOrWhiteSpace(refund.PhoneNumber) || refund.Operator is null)
+        var card = refund.Provider == PaymentProvider.MakutaCard;
+        // Card (Visa / Mastercard) through Makuta: back to the card that paid, found by the payer's
+        // phone and email as Makuta asked for them. Mobile money: back to the number that paid.
+        if (card ? string.IsNullOrWhiteSpace(refund.PhoneNumber) || string.IsNullOrWhiteSpace(refund.PayerEmail)
+                 : string.IsNullOrWhiteSpace(refund.PhoneNumber) || refund.Operator is null)
         {
-            await ToSendByHandAsync(refund, "The number that paid isn't known", ct);
+            await ToSendByHandAsync(refund, card ? "The card payer's phone or email isn't known" : "The number that paid isn't known", ct);
             return;
         }
-        if (string.IsNullOrWhiteSpace(cfg["MokoAfrika:MerchantId"]))
+        if (string.IsNullOrWhiteSpace(cfg["Makuta:ClientId"]))
         {
-            await ToSendByHandAsync(refund, "FreshPay isn't set up", ct);
+            await ToSendByHandAsync(refund, "Makuta isn't set up", ct);
             return;
         }
 
         var tries = refund.Reference is null ? 1 : int.TryParse(refund.Reference.Split('_').Last(), out var n) ? n + 1 : 2;
         refund.Reference = $"{RefundReferencePrefix}{refund.Id:N}_{tries}";
-        var name = (refund.PayerName ?? "").Trim().Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
-        var callbackBase = (cfg["MokoAfrika:CallbackBaseUrl"] ?? "").TrimEnd('/');
-        var result2 = await moko.InitiateCreditAsync(
-            refund.Reference, refund.Amount, refund.PhoneNumber, refund.Operator.Value,
-            name.Length > 0 ? name[0] : "Patient", name.Length > 1 ? name[1] : name.Length > 0 ? name[0] : "LandaDoc",
-            $"{refund.PatientId}@landadoc.local", $"{callbackBase}/api/payments/webhook/moko");
-        if (!result2.Success)
+        var sent = card
+            ? await makuta.RefundToCardAsync(refund.Reference, refund.Amount, refund.PhoneNumber!, refund.PayerEmail!, "LandaDoc refund", ct)
+            : await makuta.PayOutAsync(refund.Reference, refund.Amount, refund.PhoneNumber!, refund.Operator!.Value, "LandaDoc refund", ct);
+        if (!sent.Success)
         {
-            await ToSendByHandAsync(refund, $"FreshPay: {result2.Comment ?? "refused"}", ct);
+            await ToSendByHandAsync(refund, $"Makuta: {sent.Message ?? "refused"}", ct);
             return;
         }
-        refund.ProviderRef = result2.TransactionId;
+        refund.ProviderRef = sent.TransactionId;
         refund.Status = RefundStatus.Processing;
         await db.SaveChangesAsync(ct);
-        log.LogInformation("Refund {RefundId}: {Amount} credit sent to FreshPay via {Operator} ({Reference})",
-            refund.Id, refund.Amount, refund.Operator, refund.Reference);
+        log.LogInformation("Refund {RefundId}: {Amount} sent to Makuta {Way} ({Reference}, Makuta {TransactionId})",
+            refund.Id, refund.Amount, card ? "to the card" : $"via {refund.Operator}", refund.Reference, sent.TransactionId);
     }
 
-    // FreshPay's final word on a refund credit (callback or reconciliation)
-    public async Task<SettlementOutcome> ApplyCreditOutcomeAsync(
-        string reference, string? transactionId, string? transStatus, string? description, string source, CancellationToken ct = default)
+    // Makuta's final word on a refund transfer (callback or reconciliation)
+    public async Task<SettlementOutcome> ApplyPayOutOutcomeAsync(
+        string reference, string? transactionId, string? status, string? description, string source, CancellationToken ct = default)
     {
-        if (!MokoStatus.IsFinal(transStatus)) return SettlementOutcome.NotFinal;
+        if (!MakutaStatus.IsFinal(status)) return SettlementOutcome.NotFinal;
         var refund = await db.Refunds.FirstOrDefaultAsync(r => r.Reference == reference, ct);
         if (refund is null) return SettlementOutcome.UnknownPayment;
         if (refund.Status != RefundStatus.Processing) return SettlementOutcome.AlreadyRecorded;
 
         refund.ProviderRef = transactionId ?? refund.ProviderRef;
-        if (MokoStatus.IsSuccess(transStatus))
+        if (MakutaStatus.IsSuccess(status))
         {
             await CompleteAsync(refund, ct);
-            log.LogInformation("Refund {RefundId} credited by FreshPay (from {Source})", refund.Id, source);
+            log.LogInformation("Refund {RefundId} paid out by Makuta (from {Source})", refund.Id, source);
         }
         else
         {
-            await ToSendByHandAsync(refund, $"FreshPay: {description ?? transStatus}", ct);
+            await ToSendByHandAsync(refund, $"Makuta: {description ?? status}", ct);
         }
         return SettlementOutcome.Recorded;
     }
 
-    // FreshPay never confirmed the credit either way: an admin checks the FreshPay portal first,
-    // so the patient isn't paid twice
+    // Makuta never confirmed the transfer either way: an admin checks with Makuta first, so the
+    // patient isn't paid twice
     public Task NoAnswerAsync(Models.Refund refund, CancellationToken ct = default) =>
-        ToSendByHandAsync(refund, "FreshPay hasn't confirmed this credit: check the FreshPay portal before sending it", ct);
+        ToSendByHandAsync(refund, "Makuta hasn't confirmed this transfer: check with Makuta before sending it", ct);
 
-    // Admin sent it outside the app (Moko portal, Stripe dashboard, cash) and records it
+    // Admin sent it outside the app (Makuta, Stripe dashboard, cash) and records it
     public async Task MarkSentByHandAsync(Models.Refund refund, Guid adminId, string? reference, string? note, CancellationToken ct = default)
     {
         refund.ProviderRef = string.IsNullOrWhiteSpace(reference) ? refund.ProviderRef : reference.Trim();

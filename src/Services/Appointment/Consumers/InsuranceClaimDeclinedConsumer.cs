@@ -1,4 +1,5 @@
 using LandaDoc.Appointment.Data;
+using LandaDoc.Appointment.Services;
 using LandaDoc.Shared.Events;
 using LandaDoc.Shared.Models;
 using MassTransit;
@@ -22,7 +23,7 @@ public class InsuranceClaimDeclinedConsumer(AppointmentDbContext db, IConfigurat
         appt.AwaitingInsuranceReview = false;
         appt.InsuranceReviewRemindAt = null;
         appt.InsuranceReviewDueAt = null;
-        appt.PaymentDueAt = dueAt < appt.SlotStart ? dueAt : appt.SlotStart;
+        appt.PaymentDueAt = BookingHold.NotPastSlot(cfg, dueAt, appt.SlotStart);
         appt.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync();
         log.LogInformation("Insurance {Outcome} for appointment {AppointmentId}: patient must pay another way by {PaymentDueAt}",

@@ -18,22 +18,33 @@ public class BookingExpiredConsumer(PaymentDbContext db, ILogger<BookingExpiredC
             .OrderByDescending(p => p.CreatedAt)
             .FirstOrDefaultAsync();
 
-        // MassTransit redelivers on faults/restarts — only the still-Pending row is ours to close.
-        if (payment is null || payment.Status != PaymentStatus.Pending) return;
+        // MassTransit redelivers on faults/restarts — only a booking still waiting for payment
+        // (Pending, or after failed attempts) is ours to close.
+        if (payment is null || !Services.CancellationRefunds.AwaitingPayment(payment)) return;
 
-        // Insert a new Failed row (immutable ledger — no updates); no Provider/ProviderRef,
-        // since the patient never got as far as choosing one.
+        // Insert a new Failed row (immutable ledger — no updates), marked like a cancellation before
+        // payment: a new payment for this booking is then refused, and one already on its way (a
+        // prompt approved late) is refunded in full when it completes (CancellationRefunds).
         db.Payments.Add(new Models.Payment
         {
             AppointmentId = payment.AppointmentId,
             DoctorId = payment.DoctorId,
             PatientId = payment.PatientId,
+            BookedByUserId = payment.BookedByUserId,
             GrossAmount = payment.GrossAmount,
             PlatformFee = payment.PlatformFee,
             NetAmount = payment.NetAmount,
             Status = PaymentStatus.Failed,
+            ProviderRef = Services.CancellationRefunds.CancelledRef(payment.AppointmentId),
         });
-        await db.SaveChangesAsync();
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException)
+        {
+            return;   // the booking was already closed (cancelled): the marker is there
+        }
         log.LogInformation("Payment for appointment {AppointmentId} closed as failed: booking expired unpaid", payment.AppointmentId);
     }
 }

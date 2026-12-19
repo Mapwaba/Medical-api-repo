@@ -91,7 +91,7 @@ public class SearchIndexService(IConnectionMultiplexer redis) : ISearchIndexServ
             var oldCity = existingClinic.City;
             var updated = clinics
                 .Select(c => c.Id == evt.ClinicId
-                    ? new ClinicDto(c.Id, evt.Name, evt.Type, evt.Address, evt.City, c.Phone, c.CreatedAt)
+                    ? new ClinicDto(c.Id, evt.Name, evt.Type, evt.Address, evt.City, c.Phone, c.CreatedAt, c.IsActive, evt.Latitude, evt.Longitude)
                     : c)
                 .ToList();
 

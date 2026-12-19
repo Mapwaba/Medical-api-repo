@@ -97,7 +97,7 @@ public class InsuranceClaimsController(PaymentDbContext db, IPublishEndpoint bus
             .Where(p => p.AppointmentId == claim.AppointmentId)
             .OrderByDescending(p => p.CreatedAt)
             .FirstAsync();
-        if (latest.Status != PaymentStatus.Pending)
+        if (!Services.CancellationRefunds.AwaitingPayment(latest))
             return Conflict(new { error = "This booking is no longer waiting for payment" });
 
         claim.Status = InsuranceClaimStatus.Approved;

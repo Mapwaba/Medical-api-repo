@@ -20,18 +20,22 @@ StripeConfiguration.ApiKey = builder.Configuration["Stripe:SecretKey"];
 
 builder.Services.AddScoped<DoctorBalances>();
 
-builder.Services.Configure<MokoAfrikaOptions>(builder.Configuration.GetSection("MokoAfrika"));
-// The sandbox (https://sandbox.gofreshpay.com/api/v1/gateway) while testing; an empty setting
-// (e.g. a blank Render variable) means FreshPay's production gateway
-var mokoBaseUrl = builder.Configuration["MokoAfrika:BaseUrl"];
-builder.Services.AddHttpClient<IMokoAfrikaClient, MokoAfrikaClient>(c =>
-    c.BaseAddress = new Uri(string.IsNullOrWhiteSpace(mokoBaseUrl) ? "https://api.gofreshpay.com/api/v1/gateway" : mokoBaseUrl));
+// Mobile money through the Makuta Payment Gateway (Makuta:Environment "dev" while testing)
+builder.Services.Configure<MakutaOptions>(builder.Configuration.GetSection("Makuta"));
+builder.Services.AddSingleton<MakutaTokenCache>();
+builder.Services.AddHttpClient<IMakutaClient, MakutaClient>(c => c.Timeout = TimeSpan.FromSeconds(40));
 // Records mobile money outcomes (callbacks and reconciliation), and catches lost callbacks
 builder.Services.AddScoped<MobileMoneySettlement>();
-// Cancellation refunds: Stripe for cards, FreshPay "credit" for mobile money, else the admins
+// Cancellation refunds: Stripe for cards, Makuta "btoc" for mobile money, else the admins
 builder.Services.AddSingleton<IStripeRefunds, StripeRefunds>();
 builder.Services.AddScoped<CancellationRefunds>();
 builder.Services.AddScoped<ReportQueries>();
+// Payment links read the appointment (doctor, place, time) from Appointment when they're made
+builder.Services.AddHttpClient<IAppointmentLookup, AppointmentLookup>(c =>
+{
+    c.BaseAddress = new Uri(builder.Configuration["Services:AppointmentBaseUrl"] ?? "http://localhost:5001");
+    c.Timeout = TimeSpan.FromSeconds(40);   // Render's free plan may be waking Appointment up
+});
 builder.Services.AddHostedService<MobileMoneyReconciliationService>();
 
 var jwtSecret = builder.Configuration.GetJwtSecret();
@@ -71,6 +75,8 @@ builder.Services.AddMassTransit(x =>
         .Endpoint(e => e.Name = "payment-insurance-review-timed-out");
     x.AddConsumer<AppointmentCancelledConsumer>()
         .Endpoint(e => e.Name = "payment-appointment-cancelled");
+    x.AddConsumer<PaymentLinkRescheduledConsumer>()
+        .Endpoint(e => e.Name = "payment-appointment-rescheduled");
     x.UsingRabbitMq((ctx, cfg) =>
     {
         cfg.Host(builder.Configuration["RabbitMq:Host"], ushort.Parse(builder.Configuration["RabbitMq:Port"] ?? "5672"), builder.Configuration["RabbitMq:VirtualHost"] ?? "/", h =>
@@ -105,17 +111,28 @@ builder.Services.AddOpenApi();
 var app = builder.Build();
 app.UseLandaDocRequestLogging();
 
-// Which FreshPay account this instance talks to, so a wrong deploy setting shows in the logs
-// ("Merchant is not active or not found" means the merchant id isn't one FreshPay knows).
-// The id is shortened and the secret only counted, never written out.
+// Which Makuta account this instance talks to, so a wrong deploy setting shows in the logs.
+// The client id is shortened and the secrets only checked, never written out.
 {
     static string Shorten(string? value) => string.IsNullOrWhiteSpace(value) ? "(not set)"
         : value.Length <= 10 ? $"({value.Length} characters)" : $"{value[..4]}…{value[^4..]} ({value.Length} characters)";
-    var moko = app.Configuration.GetSection("MokoAfrika");
-    app.Logger.LogInformation("Mobile money: FreshPay gateway {Gateway}, merchant {MerchantId}, secret {Secret}",
-        string.IsNullOrWhiteSpace(mokoBaseUrl) ? "https://api.gofreshpay.com/api/v1/gateway (default)" : mokoBaseUrl,
-        Shorten(moko["MerchantId"]),
-        string.IsNullOrWhiteSpace(moko["MerchantSecret"]) ? "(not set)" : $"set ({moko["MerchantSecret"]!.Length} characters)");
+    var makuta = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<MakutaOptions>>().Value;
+    string key;
+    try
+    {
+        using var rsa = System.Security.Cryptography.RSA.Create();
+        rsa.ImportFromPem(makuta.PrivateKeyPem);
+        key = $"RSA {rsa.KeySize} bits";
+    }
+    catch (Exception ex) when (ex is ArgumentException or System.Security.Cryptography.CryptographicException)
+    {
+        key = string.IsNullOrWhiteSpace(makuta.PrivateKey) ? "(not set)" : "NOT a usable PEM private key";
+    }
+    app.Logger.LogInformation(
+        "Mobile money: Makuta {Environment} ({Api}, token {Auth}), client {ClientId}, secret {Secret}, extension {Extension}, signing key {Key}",
+        makuta.IsDev ? "dev" : "prod", makuta.ApiBase, makuta.AuthBase, Shorten(makuta.ClientId),
+        string.IsNullOrWhiteSpace(makuta.ClientSecret) ? "(not set)" : "set",
+        string.IsNullOrWhiteSpace(makuta.Extension) ? "(not set)" : "set", key);
 }
 
 if (app.Environment.IsDevelopment())

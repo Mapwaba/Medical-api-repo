@@ -10,7 +10,7 @@ using Microsoft.EntityFrameworkCore;
 namespace LandaDoc.Payment.Controllers;
 
 // Refunds after cancellations (made by CancellationRefunds). Patients and doctors see the refund
-// for an appointment; admins see them all, send the ones FreshPay couldn't and mark them sent.
+// for an appointment; admins see them all, send the ones Makuta couldn't and mark them sent.
 [ApiController]
 [Route("api/refunds")]
 public class RefundsController(PaymentDbContext db, CancellationRefunds refunds) : ControllerBase
@@ -48,7 +48,7 @@ public class RefundsController(PaymentDbContext db, CancellationRefunds refunds)
             .ThenByDescending(r => r.CreatedAt).Select(ToDto));
     }
 
-    // FreshPay (or Stripe) refused earlier: try the automatic refund again
+    // Makuta (or Stripe) refused earlier: try the automatic refund again
     [HttpPost("{id:guid}/retry")]
     [Authorize(Roles = "Admin")]
     public async Task<IActionResult> Retry(Guid id, CancellationToken ct)
@@ -61,7 +61,7 @@ public class RefundsController(PaymentDbContext db, CancellationRefunds refunds)
         return Ok(ToDto(refund));
     }
 
-    // The admin sent it outside the app (Moko portal, Stripe dashboard…) and records it
+    // The admin sent it outside the app (Makuta, Stripe dashboard…) and records it
     [HttpPost("{id:guid}/mark-sent")]
     [Authorize(Roles = "Admin")]
     public async Task<IActionResult> MarkSent(Guid id, [FromBody] MarkRefundSentRequest req, CancellationToken ct)

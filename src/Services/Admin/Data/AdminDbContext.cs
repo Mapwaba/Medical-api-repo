@@ -22,6 +22,8 @@ public class AdminDbContext(DbContextOptions<AdminDbContext> options) : DbContex
             e.Property(x => x.Address).HasColumnName("address");
             e.Property(x => x.City).HasColumnName("city").IsRequired();
             e.Property(x => x.Phone).HasColumnName("phone");
+            e.Property(x => x.Latitude).HasColumnName("latitude");
+            e.Property(x => x.Longitude).HasColumnName("longitude");
             e.Property(x => x.Email).HasColumnName("email");
             e.Property(x => x.Website).HasColumnName("website");
             e.Property(x => x.Description).HasColumnName("description");

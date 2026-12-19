@@ -15,19 +15,20 @@ public class Refund
     public decimal Amount { get; set; }           // what goes back
     public decimal PaidAmount { get; set; }       // what was paid
     public int Percent { get; set; }
-    public PaymentProvider Provider { get; set; } // Stripe or MokoAfrika: how it goes back
+    public PaymentProvider Provider { get; set; } // Stripe or Makuta: how it goes back
     public RefundStatus Status { get; set; } = RefundStatus.Processing;
-    // Mobile money: where it goes back (the number that paid) and the name FreshPay wants
+    // Mobile money: where it goes back (the number that paid) and who paid
     public string? PhoneNumber { get; set; }
     public MobileMoneyOperator? Operator { get; set; }
     public string? PayerName { get; set; }
-    // Our reference sent to FreshPay ("rf_<refund id N>_<n>"), FreshPay's or Stripe's id for the
+    public string? PayerEmail { get; set; }       // card through Makuta: Makuta wants it to refund the card
+    // Our reference sent to Makuta ("rf_<refund id N>_<n>"), Makuta's or Stripe's id for the
     // refund, or the reference an admin typed after sending it by hand
     public string? Reference { get; set; }
     public string? ProviderRef { get; set; }
     public string? Note { get; set; }             // why it needs sending by hand, or the admin's note
     public Guid? CompletedByAdminId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
-    public DateTime? LastCheckedAt { get; set; }  // last time reconciliation asked FreshPay
+    public DateTime? LastCheckedAt { get; set; }  // last time reconciliation asked Makuta
     public DateTime? CompletedAt { get; set; }
 }

@@ -72,7 +72,7 @@ public class ReportQueriesTests
     [Fact]
     public async Task Mobile_money_rows_carry_the_operator_of_the_prompt_that_succeeded()
     {
-        var booking = Booking(Parent, null, PaymentProvider.MokoAfrika, DateTime.UtcNow);
+        var booking = Booking(Parent, null, PaymentProvider.Makuta, DateTime.UtcNow);
         // A failed M-Pesa prompt, then a successful Airtel one, then a later unanswered Orange one
         _db.MobileMoneyAttempts.AddRange(
             new MobileMoneyAttempt { PaymentId = booking.Pending.Id, Operator = MobileMoneyOperator.Mpesa, Outcome = "Failed", CreatedAt = DateTime.UtcNow.AddMinutes(-3) },

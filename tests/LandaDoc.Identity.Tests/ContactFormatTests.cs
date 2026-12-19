@@ -44,7 +44,7 @@ public class ContactFormatTests
         Assert.Equal(value, result);
     }
 
-    // Mobile money charges Congolese accounts; FreshPay's sandbox numbers included
+    // Mobile money charges Congolese accounts (the old FreshPay sandbox test numbers are valid ones too)
     [Theory]
     [InlineData("0810000001", true)]
     [InlineData("0840000001", true)]

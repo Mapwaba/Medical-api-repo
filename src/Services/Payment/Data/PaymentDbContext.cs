@@ -14,9 +14,31 @@ public class PaymentDbContext(DbContextOptions<PaymentDbContext> options)
     public DbSet<Models.DoctorPayout> DoctorPayouts => Set<Models.DoctorPayout>();
     public DbSet<Models.MobileMoneyAttempt> MobileMoneyAttempts => Set<Models.MobileMoneyAttempt>();
     public DbSet<Models.Refund> Refunds => Set<Models.Refund>();
+    public DbSet<Models.PaymentLink> PaymentLinks => Set<Models.PaymentLink>();
 
     protected override void OnModelCreating(ModelBuilder mb)
     {
+        // Links sent to someone else to pay a booking (one per booking, found by their token)
+        mb.Entity<Models.PaymentLink>(e =>
+        {
+            e.ToTable("payment_links");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id");
+            e.Property(x => x.Token).HasColumnName("token").HasMaxLength(64);
+            e.Property(x => x.PaymentId).HasColumnName("payment_id");
+            e.Property(x => x.AppointmentId).HasColumnName("appointment_id");
+            e.Property(x => x.CreatedByUserId).HasColumnName("created_by_user_id");
+            e.Property(x => x.DoctorId).HasColumnName("doctor_id");
+            e.Property(x => x.ClinicId).HasColumnName("clinic_id");
+            e.Property(x => x.PatientName).HasColumnName("patient_name").HasMaxLength(80);
+            e.Property(x => x.SlotStart).HasColumnName("slot_start");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+            e.Property(x => x.Attempts).HasColumnName("attempts");
+            e.HasIndex(x => x.Token).IsUnique();
+            e.HasIndex(x => x.AppointmentId).IsUnique();
+        });
+
         // Cancellation refunds, until the money is on its way back (one per appointment)
         mb.Entity<Models.Refund>(e =>
         {
@@ -35,6 +57,7 @@ public class PaymentDbContext(DbContextOptions<PaymentDbContext> options)
             e.Property(x => x.PhoneNumber).HasColumnName("phone_number").HasMaxLength(30);
             e.Property(x => x.Operator).HasColumnName("operator").HasConversion<string>().HasMaxLength(20);
             e.Property(x => x.PayerName).HasColumnName("payer_name").HasMaxLength(120);
+            e.Property(x => x.PayerEmail).HasColumnName("payer_email").HasMaxLength(200);
             e.Property(x => x.Reference).HasColumnName("reference").HasMaxLength(100);
             e.Property(x => x.ProviderRef).HasColumnName("provider_ref").HasMaxLength(100);
             e.Property(x => x.Note).HasColumnName("note").HasMaxLength(300);
@@ -49,7 +72,7 @@ public class PaymentDbContext(DbContextOptions<PaymentDbContext> options)
             e.HasIndex(x => x.Status);
         });
 
-        // Mobile money prompts sent to FreshPay, until their outcome is recorded in the ledger
+        // Mobile money prompts sent to Makuta, until their outcome is recorded in the ledger
         mb.Entity<Models.MobileMoneyAttempt>(e =>
         {
             e.ToTable("mobile_money_attempts");
@@ -59,13 +82,20 @@ public class PaymentDbContext(DbContextOptions<PaymentDbContext> options)
             e.Property(x => x.Reference).HasColumnName("reference").HasMaxLength(80);
             e.Property(x => x.ProviderTransactionId).HasColumnName("provider_transaction_id").HasMaxLength(80);
             e.Property(x => x.Operator).HasColumnName("operator").HasConversion<string>();
+            e.Ignore(x => x.IsCard);
             e.Property(x => x.PhoneNumber).HasColumnName("phone_number").HasMaxLength(30);
             e.Property(x => x.PayerName).HasColumnName("payer_name").HasMaxLength(120);
+            e.Property(x => x.PayerEmail).HasColumnName("payer_email").HasMaxLength(200);
             e.Property(x => x.Amount).HasColumnName("amount").HasPrecision(10, 2);
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.Property(x => x.LastCheckedAt).HasColumnName("last_checked_at");
             e.Property(x => x.ResolvedAt).HasColumnName("resolved_at");
             e.Property(x => x.Outcome).HasColumnName("outcome").HasMaxLength(40);
+            e.Property(x => x.LandaDocFee).HasColumnName("landadoc_fee").HasPrecision(10, 2);
+            e.Property(x => x.FeeMode).HasColumnName("fee_mode").HasMaxLength(20);
+            e.Property(x => x.Fee).HasColumnName("fee").HasPrecision(10, 2);
+            e.Property(x => x.AmountDebited).HasColumnName("amount_debited").HasPrecision(10, 2);
+            e.Property(x => x.AmountCredited).HasColumnName("amount_credited").HasPrecision(10, 2);
 
             e.HasIndex(x => x.Reference).IsUnique();
             e.HasIndex(x => x.ResolvedAt);   // the reconciliation job reads the unresolved ones

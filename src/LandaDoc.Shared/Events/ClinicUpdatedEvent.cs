@@ -11,5 +11,7 @@ public record ClinicUpdatedEvent(
     string City,
     string? Address,
     ClinicType Type,
-    DateTime OccurredAt
+    DateTime OccurredAt,
+    double? Latitude = null,
+    double? Longitude = null
 );

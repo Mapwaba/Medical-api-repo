@@ -19,7 +19,7 @@ public class PendingPaymentExpiryService(
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var expiryMinutes = cfg.GetValue("Booking:UnpaidExpiryMinutes", 15);
+        var expiryMinutes = cfg.GetValue("Booking:UnpaidExpiryMinutes", BookingHold.DefaultUnpaidMinutes);
         var sweepInterval = TimeSpan.FromSeconds(cfg.GetValue("Booking:SweepIntervalSeconds", 60));
         using var timer = new PeriodicTimer(sweepInterval);
 
@@ -51,14 +51,19 @@ public class PendingPaymentExpiryService(
         var bus = scope.ServiceProvider.GetRequiredService<IPublishEndpoint>();
 
         // A Pending booking expires when its time to pay runs out:
-        //  - normally Booking:UnpaidExpiryMinutes after it was made;
-        //  - after a declined insurance claim, at PaymentDueAt (the patient gets longer);
+        //  - normally Booking:UnpaidExpiryMinutes (24 hours) after it was made, or when the
+        //    appointment starts if that's sooner;
+        //  - when PaymentDueAt is set (declined insurance claim, payment link, payment in
+        //    progress), at PaymentDueAt — already capped at the appointment;
         //  - never while an insurance claim is waiting for the doctor's review.
         var now = DateTime.UtcNow;
         var cutoff = now.AddMinutes(-expiryMinutes);
+        var slotClockNow = BookingHold.SlotClockNow(cfg, now);
         var expired = await db.Appointments
             .Where(a => a.Status == AppointmentStatus.Pending && !a.AwaitingInsuranceReview)
-            .Where(a => a.PaymentDueAt != null ? a.PaymentDueAt < now : a.CreatedAt < cutoff)
+            .Where(a => a.PaymentDueAt != null
+                ? a.PaymentDueAt < now
+                : a.CreatedAt < cutoff || a.SlotStart <= slotClockNow)
             .ToListAsync(ct);
         if (expired.Count == 0) return;
 

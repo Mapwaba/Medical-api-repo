@@ -87,7 +87,7 @@ public class ReportQueries(PaymentDbContext db)
     // booking, else the last one sent. Prompts are kept against the booking's Pending row.
     private async Task<List<PaymentDto>> WithOperatorsAsync(List<Models.Payment> rows)
     {
-        var bookings = rows.Where(p => p.Provider == PaymentProvider.MokoAfrika).Select(p => p.AppointmentId).Distinct().ToList();
+        var bookings = rows.Where(p => p.Provider == PaymentProvider.Makuta).Select(p => p.AppointmentId).Distinct().ToList();
         var prompts = bookings.Count == 0 ? [] : await (
             from a in db.MobileMoneyAttempts.AsNoTracking()
             join p in db.Payments.AsNoTracking() on a.PaymentId equals p.Id
@@ -101,7 +101,7 @@ public class ReportQueries(PaymentDbContext db)
 
         return rows.Select(p => ToDto(p) with
         {
-            Operator = p.Provider == PaymentProvider.MokoAfrika && operators.TryGetValue(p.AppointmentId, out var op) ? op : null,
+            Operator = p.Provider == PaymentProvider.Makuta && operators.TryGetValue(p.AppointmentId, out var op) ? op : null,
         }).ToList();
     }
 

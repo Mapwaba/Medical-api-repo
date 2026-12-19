@@ -19,7 +19,7 @@ public class RefundCompletedConsumer(
     {
         var msg = ctx.Message;
         var amount = msg.Amount.ToString("0.##", CultureInfo.InvariantCulture) + " $";
-        var where = msg.Provider == PaymentProvider.Stripe
+        var where = msg.Provider is PaymentProvider.Stripe or PaymentProvider.MakutaCard
             ? "sur votre carte (quelques jours selon votre banque)"
             : "sur votre compte Mobile Money";
 

@@ -3,11 +3,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace LandaDoc.Payment.Services;
 
-// FreshPay reports a mobile money outcome by calling back, but a callback can be lost: this service
-// asleep or restarting (Render's free plan), a network failure, or a rejected signature. Every
-// MokoAfrika:ReconcileIntervalSeconds this asks FreshPay's verify action about prompts still
-// unresolved after MokoAfrika:ReconcileAfterSeconds, and records final ones exactly as a callback
-// would. After MokoAfrika:ReconcileForHours an attempt is left alone (the booking has long expired).
+// Makuta reports a mobile money outcome by calling back, but a callback can be lost: this service
+// asleep or restarting (Render's free plan), a network failure, or Makuta giving up its retries.
+// Every Makuta:ReconcileIntervalSeconds this looks up, at Makuta, the prompts still unresolved
+// after Makuta:ReconcileAfterSeconds, and records final ones exactly as a callback would. After
+// Makuta:ReconcileForHours an attempt is left alone (the booking has long expired).
 public class MobileMoneyReconciliationService(
     IServiceScopeFactory scopeFactory,
     IConfiguration cfg,
@@ -17,14 +17,14 @@ public class MobileMoneyReconciliationService(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Nothing to ask without merchant credentials (e.g. a local run without FreshPay set up)
-        if (string.IsNullOrWhiteSpace(cfg["MokoAfrika:MerchantId"]))
+        // Nothing to ask without credentials (e.g. a local run without Makuta set up)
+        if (string.IsNullOrWhiteSpace(cfg["Makuta:ClientId"]))
         {
-            logger.LogInformation("Mobile money reconciliation off: MokoAfrika:MerchantId isn't set");
+            logger.LogInformation("Mobile money reconciliation off: Makuta:ClientId isn't set");
             return;
         }
 
-        var interval = TimeSpan.FromSeconds(cfg.GetValue("MokoAfrika:ReconcileIntervalSeconds", 60));
+        var interval = TimeSpan.FromSeconds(cfg.GetValue("Makuta:ReconcileIntervalSeconds", 60));
         using var timer = new PeriodicTimer(interval);
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
@@ -44,12 +44,12 @@ public class MobileMoneyReconciliationService(
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PaymentDbContext>();
-        var moko = scope.ServiceProvider.GetRequiredService<IMokoAfrikaClient>();
+        var makuta = scope.ServiceProvider.GetRequiredService<IMakutaClient>();
         var settlement = scope.ServiceProvider.GetRequiredService<MobileMoneySettlement>();
 
         var now = DateTime.UtcNow;
-        var oldEnough = now.AddSeconds(-cfg.GetValue("MokoAfrika:ReconcileAfterSeconds", 60));
-        var tooOld = now.AddHours(-cfg.GetValue("MokoAfrika:ReconcileForHours", 24));
+        var oldEnough = now.AddSeconds(-cfg.GetValue("Makuta:ReconcileAfterSeconds", 60));
+        var tooOld = now.AddHours(-cfg.GetValue("Makuta:ReconcileForHours", 24));
         var checkedBefore = now - interval;
 
         var due = await db.MobileMoneyAttempts
@@ -65,27 +65,25 @@ public class MobileMoneyReconciliationService(
             attempt.LastCheckedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
 
-            var verified = await moko.VerifyAsync(attempt.Reference, ct);
-            if (!verified.Found && attempt.ProviderTransactionId is { } providerId)
-                verified = await moko.VerifyAsync(providerId, ct);
-            if (!verified.Found || !verified.IsFinal) continue;
+            var found = await LookUpAsync(makuta, attempt.ProviderTransactionId, attempt.Reference, ct);
+            if (!found.Found || !found.IsFinal) continue;
 
-            var outcome = await settlement.ApplyAsync(attempt.Reference, verified.TransactionId ?? attempt.ProviderTransactionId,
-                verified.TransStatus, verified.Description, "reconciliation", ct);
+            var outcome = await settlement.ApplyAsync(attempt.Reference, found.TransactionId ?? attempt.ProviderTransactionId,
+                found.Status, found.Description, "reconciliation", ct);
             if (outcome == SettlementOutcome.Recorded)
             {
                 recorded++;
                 logger.LogInformation("Mobile money attempt {Reference} settled by reconciliation: {Status} (no callback had recorded it)",
-                    attempt.Reference, verified.TransStatus);
+                    attempt.Reference, found.Status);
             }
         }
 
-        // Refunds credited back to patients, same idea. One FreshPay still hasn't confirmed after
-        // ReconcileForHours goes to the admins, who check the FreshPay portal before sending it.
+        // Refunds sent back to patients, same idea. One Makuta still hasn't confirmed after
+        // ReconcileForHours goes to the admins, who check with Makuta before sending it.
         var refunds = scope.ServiceProvider.GetRequiredService<CancellationRefunds>();
         var refundsDue = await db.Refunds
             .Where(r => r.Status == Shared.Models.RefundStatus.Processing && r.Reference != null
-                && r.Provider == Shared.Models.PaymentProvider.MokoAfrika
+                && (r.Provider == Shared.Models.PaymentProvider.Makuta || r.Provider == Shared.Models.PaymentProvider.MakutaCard)
                 && (r.LastCheckedAt == null || r.LastCheckedAt <= checkedBefore))
             .OrderBy(r => r.LastCheckedAt ?? r.CreatedAt)
             .Take(BatchSize)
@@ -95,13 +93,11 @@ public class MobileMoneyReconciliationService(
             refund.LastCheckedAt = DateTime.UtcNow;
             await db.SaveChangesAsync(ct);
 
-            var verified = await moko.VerifyAsync(refund.Reference!, ct);
-            if (!verified.Found && refund.ProviderRef is { } providerId)
-                verified = await moko.VerifyAsync(providerId, ct);
-            if (verified.Found && verified.IsFinal)
+            var found = await LookUpAsync(makuta, refund.ProviderRef, refund.Reference!, ct);
+            if (found.Found && found.IsFinal)
             {
-                if (await refunds.ApplyCreditOutcomeAsync(refund.Reference!, verified.TransactionId, verified.TransStatus,
-                        verified.Description, "reconciliation", ct) == SettlementOutcome.Recorded)
+                if (await refunds.ApplyPayOutOutcomeAsync(refund.Reference!, found.TransactionId, found.Status,
+                        found.Description, "reconciliation", ct) == SettlementOutcome.Recorded)
                     recorded++;
             }
             else if (refund.CreatedAt <= tooOld)
@@ -110,5 +106,17 @@ public class MobileMoneyReconciliationService(
             }
         }
         return recorded;
+    }
+
+    // Makuta looks transactions up by its own id (from its first answer); our reference is tried
+    // when that id isn't known
+    private static async Task<MakutaLookupResult> LookUpAsync(IMakutaClient makuta, string? providerId, string reference, CancellationToken ct)
+    {
+        if (providerId is not null)
+        {
+            var found = await makuta.GetTransactionAsync(providerId, ct);
+            if (found.Found) return found;
+        }
+        return await makuta.GetTransactionAsync(reference, ct);
     }
 }

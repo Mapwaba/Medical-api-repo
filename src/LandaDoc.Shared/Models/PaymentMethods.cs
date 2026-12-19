@@ -2,18 +2,25 @@ using System.Security.Claims;
 
 namespace LandaDoc.Shared.Models;
 
-// Which ways to pay are offered, by the country the payer lives in (their ISO code, carried in
-// the access token's ClaimTypes.Country claim). In the DRC it's mobile money and insurance only; every
-// other country (or no country on file) also gets card.
+// Which ways to pay are offered (decided 2026-11-26): card (Visa / Mastercard) goes through Makuta
+// for every payer, in the DRC or abroad; mobile money through Makuta; insurance. Stripe is no
+// longer offered for new payments (its webhook and refunds stay for payments made before). The
+// payer's country (ISO code in the access token's ClaimTypes.Country claim) is kept for reading
+// their phone number.
 public static class PaymentMethods
 {
     public const string CountryClaim = ClaimTypes.Country;
 
-    private static readonly HashSet<string> NoCardCountries = new(StringComparer.OrdinalIgnoreCase) { "CD" };
+    // Card through Stripe: no longer offered
+    public static bool CardAllowed(string? country) => false;
 
-    public static bool CardAllowed(string? country) =>
-        string.IsNullOrWhiteSpace(country) || !NoCardCountries.Contains(country.Trim());
+    // Card (Visa / Mastercard) through Makuta: every payer
+    public static bool MakutaCardAllowed(string? country) => true;
 
-    public static bool IsAllowed(PaymentProvider provider, string? country) =>
-        provider != PaymentProvider.Stripe || CardAllowed(country);
+    public static bool IsAllowed(PaymentProvider provider, string? country) => provider switch
+    {
+        PaymentProvider.Stripe => CardAllowed(country),
+        PaymentProvider.MakutaCard => MakutaCardAllowed(country),
+        _ => true,
+    };
 }

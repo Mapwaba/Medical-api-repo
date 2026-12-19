@@ -11,17 +11,58 @@ public record PaymentDto(
     MobileMoneyOperator? Operator = null
 );
 
-// PatientFullName is required only for MokoAfrika — its debit request wants a first/last
-// name for the mobile money receipt, and Payment has no local read-model of patient profile
-// data (unlike DoctorFee, nothing publishes it). Simplest source is the patient typing it at
-// checkout, same as any mobile money form. Email comes from the caller's own JWT claim instead.
+// PhoneNumber/Operator/PatientFullName are for PaymentProvider.Makuta (mobile money) only. The
+// payer's name isn't sent to Makuta: it's kept with the prompt so an admin sending a refund by
+// hand knows whom it's for (Payment has no read-model of patient profiles).
 // InsurerId/MemberNumber/MemberName are for PaymentProvider.Insurance only (MemberName is the
 // main member when the patient is covered as a dependant). Optional so older clients still bind.
 public record InitiatePaymentRequest(
     PaymentProvider Provider, string? PhoneNumber, MobileMoneyOperator? Operator, string? PatientFullName,
     Guid? InsurerId = null, string? MemberNumber = null, string? MemberName = null);
 
-public record InitiatePaymentResponse(PaymentProvider Provider, string? CheckoutUrl, string? Message);
+// Mobile money (MobileMoneyFees): Price is the doctor's consultation fee, which the doctor
+// receives in full; LandaDocFee (1%) and Fee (Makuta's, about 3%) are added on top, and Total is
+// what the patient approves on the phone.
+public record InitiatePaymentResponse(PaymentProvider Provider, string? CheckoutUrl, string? Message,
+    decimal? Price = null, decimal? Fee = null, decimal? Total = null, decimal? LandaDocFee = null);
+
+// ── Payment links: someone else pays (decided 2026-11-27) ───────────
+// The patient (or whoever booked) makes a link for an unpaid booking and sends it to a relative,
+// who pays on a public page without a LandaDoc account, by card or mobile money. The link works
+// 24 hours from when it's made (never past the appointment) and keeps the booking that long.
+
+// PaymentId: the booking's ledger row shown to the patient (Pending, or the last Failed attempt).
+// PatientName: whom the appointment is for, shown shortened on the public page ("Ruth M.").
+public record CreatePaymentLinkRequest(Guid PaymentId, [StringLength(120)] string? PatientName = null);
+
+// What the patient sees and shares. Url is the public page on the Patient website.
+public record PaymentLinkDto(string Token, string Url, Guid AppointmentId, DateTime CreatedAt, DateTime ExpiresAt);
+
+// Where a payment link stands, for the public page
+public enum PaymentLinkState
+{
+    Payable,   // can be paid now
+    Paid,      // done: nothing more to pay
+    Expired,   // its 24 hours ran out
+    Closed,    // the booking was cancelled or released, or an insurance claim covers it
+}
+
+// What the public page shows the payer (the doctor's name and place come from Search by their
+// ids). PatientName is shortened ("Ruth M."). SlotStart is on the doctor's clock, like every
+// appointment time. LatestAt changes whenever the ledger gets a new row (paid or failed attempt),
+// so the page can wait for the outcome of a prompt it sent.
+public record PublicPaymentLinkDto(
+    PaymentLinkState State, Guid DoctorId, Guid? ClinicId, string? PatientName,
+    DateTime? SlotStart, decimal Price, DateTime ExpiresAt, PaymentStatus LatestStatus, DateTime LatestAt);
+
+// Paying through a link: Makuta (mobile money, Congolese number + operator) or MakutaCard (any
+// valid number, with its + code if it isn't Congolese, and an email, which Makuta needs for cards)
+public record PayByLinkRequest(
+    PaymentProvider Provider,
+    [Required, StringLength(120)] string PayerName,
+    [Required, StringLength(30)] string PhoneNumber,
+    MobileMoneyOperator? Operator = null,
+    [StringLength(200)] string? Email = null);
 
 // ── Insurance / medical aid partners ────────────────────────────────
 
@@ -88,7 +129,7 @@ public record RecordPayoutRequest(
 
 // ── Cancellation refunds ────────────────────────────────────────────
 // Money going back to a patient after a cancellation (see CancellationPolicy). Card refunds go
-// through Stripe and mobile money ones through FreshPay automatically; when FreshPay can't do it
+// through Stripe and mobile money ones through Makuta automatically; when that can't be done
 // the refund waits as ToSendByHand for an admin to send and mark as sent.
 public record RefundDto(
     Guid Id, Guid AppointmentId, Guid DoctorId, Guid PatientId,
@@ -100,10 +141,6 @@ public record MarkRefundSentRequest(
     [StringLength(100)] string? Reference,
     [StringLength(300)] string? Note);
 
-// One wallet of LandaDoc's mobile money account at Moko Afrika (FreshPay), per operator and
-// currency: "debit" wallets receive what patients pay, "credit" wallets fund payouts (a payout
-// fails when its credit wallet is short).
-public record MobileMoneyWalletDto(string Operator, string Currency, string WalletType, decimal Amount);
 
 // The numbers next to the menus. A doctor (or their assistant): claims still to review (declined
 // automatically if not answered in time) and approved claims the insurer hasn't paid yet. A

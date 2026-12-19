@@ -13,10 +13,10 @@ using NSubstitute;
 
 namespace LandaDoc.Payment.Tests;
 
-// A callback that never arrived: the reconciliation job asks FreshPay and records the outcome
+// A callback that never arrived: the reconciliation job looks the transaction up at Makuta
 public class MobileMoneyReconciliationTests
 {
-    private readonly IMokoAfrikaClient _moko = Substitute.For<IMokoAfrikaClient>();
+    private readonly IMakutaClient _makuta = Substitute.For<IMakutaClient>();
     private readonly IPublishEndpoint _bus = Substitute.For<IPublishEndpoint>();
     private readonly ServiceProvider _services;
 
@@ -25,7 +25,7 @@ public class MobileMoneyReconciliationTests
         var dbName = Guid.NewGuid().ToString();
         _services = new ServiceCollection()
             .AddDbContext<PaymentDbContext>(o => o.UseInMemoryDatabase(dbName))
-            .AddSingleton(_moko)
+            .AddSingleton(_makuta)
             .AddSingleton(_bus)
             .AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance)
             .AddSingleton(typeof(ILogger<>), typeof(NullLogger<>))
@@ -34,18 +34,21 @@ public class MobileMoneyReconciliationTests
             .AddSingleton(Substitute.For<IStripeRefunds>())
             .AddSingleton<IConfiguration>(new ConfigurationBuilder().Build())
             .BuildServiceProvider();
+        // Anything not set up below is unknown to Makuta
+        _makuta.GetTransactionAsync(Arg.Any<string>(), Arg.Any<CancellationToken>())
+            .Returns(new MakutaLookupResult(false, null, null, null, "not found"));
     }
 
     private MobileMoneyReconciliationService Job() => new(
         _services.GetRequiredService<IServiceScopeFactory>(),
         new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["MokoAfrika:ReconcileAfterSeconds"] = "60",
-            ["MokoAfrika:ReconcileForHours"] = "24",
+            ["Makuta:ReconcileAfterSeconds"] = "60",
+            ["Makuta:ReconcileForHours"] = "24",
         }).Build(),
         NullLogger<MobileMoneyReconciliationService>.Instance);
 
-    private MobileMoneyAttempt Prompt(TimeSpan age, string? providerId = null)
+    private MobileMoneyAttempt Prompt(TimeSpan age, string? providerId = "mk-777")
     {
         using var scope = _services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<PaymentDbContext>();
@@ -70,17 +73,17 @@ public class MobileMoneyReconciliationTests
     private PaymentDbContext Db() => _services.CreateScope().ServiceProvider.GetRequiredService<PaymentDbContext>();
 
     [Fact]
-    public async Task A_payment_FreshPay_completed_is_recorded_without_a_callback()
+    public async Task A_payment_Makuta_completed_is_recorded_without_a_callback()
     {
         var attempt = Prompt(TimeSpan.FromMinutes(5));
-        _moko.VerifyAsync(attempt.Reference, Arg.Any<CancellationToken>())
-            .Returns(new MokoVerifyResult(true, "Success", "PD777", "Transaction successful"));
+        _makuta.GetTransactionAsync("mk-777", Arg.Any<CancellationToken>())
+            .Returns(new MakutaLookupResult(true, "TS", "mk-777", attempt.Reference, null));
 
         var recorded = await Job().SweepAsync(TimeSpan.FromMinutes(1), CancellationToken.None);
 
         Assert.Equal(1, recorded);
         var db = Db();
-        Assert.Equal(PaymentStatus.Completed, (await db.Payments.SingleAsync(p => p.ProviderRef == "PD777")).Status);
+        Assert.Equal(PaymentStatus.Completed, (await db.Payments.SingleAsync(p => p.ProviderRef == "mk-777")).Status);
         Assert.NotNull((await db.MobileMoneyAttempts.SingleAsync()).ResolvedAt);
         await _bus.Received(1).Publish(Arg.Any<PaymentCompletedEvent>(), Arg.Any<CancellationToken>());
     }
@@ -89,8 +92,8 @@ public class MobileMoneyReconciliationTests
     public async Task A_payment_still_in_progress_is_asked_about_again_later()
     {
         var attempt = Prompt(TimeSpan.FromMinutes(5));
-        _moko.VerifyAsync(attempt.Reference, Arg.Any<CancellationToken>())
-            .Returns(new MokoVerifyResult(true, "Pending", "PD777", null));
+        _makuta.GetTransactionAsync("mk-777", Arg.Any<CancellationToken>())
+            .Returns(new MakutaLookupResult(true, "TP", "mk-777", attempt.Reference, null));
 
         var recorded = await Job().SweepAsync(TimeSpan.FromMinutes(1), CancellationToken.None);
 
@@ -101,16 +104,16 @@ public class MobileMoneyReconciliationTests
     }
 
     [Fact]
-    public async Task FreshPays_own_id_is_tried_when_our_reference_is_unknown_to_it()
+    public async Task Our_reference_is_tried_when_Makutas_id_isnt_known()
     {
-        var attempt = Prompt(TimeSpan.FromMinutes(5), providerId: "PD777");
-        _moko.VerifyAsync(attempt.Reference, Arg.Any<CancellationToken>()).Returns(new MokoVerifyResult(false, null, null, "not recognized"));
-        _moko.VerifyAsync("PD777", Arg.Any<CancellationToken>()).Returns(new MokoVerifyResult(true, "Failed", "PD777", "Annulé"));
+        var attempt = Prompt(TimeSpan.FromMinutes(5), providerId: null);
+        _makuta.GetTransactionAsync(attempt.Reference, Arg.Any<CancellationToken>())
+            .Returns(new MakutaLookupResult(true, "TF", "mk-778", attempt.Reference, "Annulé"));
 
         var recorded = await Job().SweepAsync(TimeSpan.FromMinutes(1), CancellationToken.None);
 
         Assert.Equal(1, recorded);
-        Assert.Equal(PaymentStatus.Failed, (await Db().Payments.SingleAsync(p => p.ProviderRef == "PD777")).Status);
+        Assert.Equal(PaymentStatus.Failed, (await Db().Payments.SingleAsync(p => p.ProviderRef == "mk-778")).Status);
     }
 
     [Fact]
@@ -121,7 +124,7 @@ public class MobileMoneyReconciliationTests
 
         await Job().SweepAsync(TimeSpan.FromMinutes(1), CancellationToken.None);
 
-        await _moko.DidNotReceiveWithAnyArgs().VerifyAsync(default!, default);
+        await _makuta.DidNotReceiveWithAnyArgs().GetTransactionAsync(default!, default);
     }
 
     [Fact]
@@ -130,11 +133,32 @@ public class MobileMoneyReconciliationTests
         var attempt = Prompt(TimeSpan.FromMinutes(5));
         using (var scope = _services.CreateScope())
             await scope.ServiceProvider.GetRequiredService<MobileMoneySettlement>()
-                .ApplyAsync(attempt.Reference, "PD777", "Success", null, "callback");
+                .ApplyAsync(attempt.Reference, "mk-777", "TS", null, "callback");
 
         await Job().SweepAsync(TimeSpan.FromMinutes(1), CancellationToken.None);
 
-        await _moko.DidNotReceiveWithAnyArgs().VerifyAsync(default!, default);   // resolved: not asked about
-        Assert.Equal(1, await Db().Payments.CountAsync(p => p.ProviderRef == "PD777"));
+        await _makuta.DidNotReceiveWithAnyArgs().GetTransactionAsync(default!, default);   // resolved: not asked about
+        Assert.Equal(1, await Db().Payments.CountAsync(p => p.ProviderRef == "mk-777"));
+    }
+
+    [Fact]
+    public async Task A_refund_transfer_Makuta_completed_is_recorded()
+    {
+        using (var scope = _services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<PaymentDbContext>();
+            db.Refunds.Add(new Refund
+            {
+                AppointmentId = Guid.NewGuid(), Amount = 30m, Provider = PaymentProvider.Makuta, Status = RefundStatus.Processing,
+                Reference = "rf_abc_1", ProviderRef = "mk-r1",
+            });
+            db.SaveChanges();
+        }
+        _makuta.GetTransactionAsync("mk-r1", Arg.Any<CancellationToken>()).Returns(new MakutaLookupResult(true, "TS", "mk-r1", "rf_abc_1", null));
+
+        var recorded = await Job().SweepAsync(TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Equal(1, recorded);
+        Assert.Equal(RefundStatus.Completed, (await Db().Refunds.SingleAsync()).Status);
     }
 }

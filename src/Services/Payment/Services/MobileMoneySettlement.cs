@@ -10,14 +10,14 @@ public enum SettlementOutcome
 {
     Recorded,        // a Completed or Failed row was added to the ledger
     AlreadyRecorded, // this transaction was recorded before (callback redelivered, or the job got there first)
-    NotFinal,        // FreshPay hasn't finished with it yet
+    NotFinal,        // Makuta hasn't finished with it yet
     UnknownPayment,  // the reference doesn't point to a payment of ours
 }
 
 // Records the final result of a mobile money prompt: one Completed or Failed ledger row, the
-// matching event, and the attempt marked resolved. Shared by the signed callback, plain callbacks
-// (once FreshPay's verify confirmed them) and the reconciliation job, so a payment is recorded
-// once whichever of them gets there first.
+// matching event, and the attempt marked resolved. Shared by Makuta's callback (once a lookup at
+// Makuta confirmed it) and the reconciliation job, so a payment is recorded once whichever of
+// them gets there first.
 public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, CancellationRefunds refunds, ILogger<MobileMoneySettlement> log)
 {
     public async Task<SettlementOutcome> ApplyAsync(
@@ -25,9 +25,9 @@ public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, Ca
     {
         // A refund credited back to a patient, not a payment
         if (CancellationRefunds.IsRefundReference(reference))
-            return await refunds.ApplyCreditOutcomeAsync(reference, transactionId, transStatus, description, source, ct);
+            return await refunds.ApplyPayOutOutcomeAsync(reference, transactionId, transStatus, description, source, ct);
 
-        if (!MokoStatus.IsFinal(transStatus)) return SettlementOutcome.NotFinal;
+        if (!MakutaStatus.IsFinal(transStatus)) return SettlementOutcome.NotFinal;
 
         var attempt = await db.MobileMoneyAttempts.FirstOrDefaultAsync(a => a.Reference == reference, ct);
         var paymentId = attempt?.PaymentId ?? PaymentIdFrom(reference);
@@ -36,15 +36,24 @@ public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, Ca
         var payment = await db.Payments.FirstOrDefaultAsync(p => p.Id == paymentId, ct);
         if (payment is null) return SettlementOutcome.UnknownPayment;
 
-        // The ledger row is keyed by FreshPay's transaction id (unique), or our reference without one
+        // The ledger row is keyed by Makuta's transaction id (unique), or our reference without one
         var providerRef = string.IsNullOrWhiteSpace(transactionId) ? reference : transactionId;
-        var succeeded = MokoStatus.IsSuccess(transStatus);
+        var succeeded = MakutaStatus.IsSuccess(transStatus);
 
         if (attempt?.ResolvedAt is not null || await db.Payments.AnyAsync(p => p.ProviderRef == providerRef, ct))
         {
             await MarkResolvedAsync(attempt, transStatus, ct);
             return SettlementOutcome.AlreadyRecorded;
         }
+
+        // Fees on top of the price (MobileMoneyFees): the doctor's share is the whole price and
+        // LandaDoc's fee is its 1% (what LandaDoc received = price + 1%; Makuta keeps its own fee).
+        // Prompts sent before that keep the commission taken from the price at booking. A failed
+        // attempt collected nothing: its row keeps the booking's own amounts (the price shown for
+        // the next try stays the doctor's price).
+        var (gross, platformFee, net) = succeeded && attempt?.LandaDocFee is { } landaDocFee
+            ? (attempt.Amount + landaDocFee, landaDocFee, attempt.Amount)
+            : (payment.GrossAmount, payment.PlatformFee, payment.NetAmount);
 
         // Insert a new terminal row (immutable ledger — no updates)
         var row = new Models.Payment
@@ -53,11 +62,12 @@ public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, Ca
             DoctorId = payment.DoctorId,
             PatientId = payment.PatientId,
             BookedByUserId = payment.BookedByUserId,
-            GrossAmount = payment.GrossAmount,
-            PlatformFee = payment.PlatformFee,
-            NetAmount = payment.NetAmount,
+            GrossAmount = gross,
+            PlatformFee = platformFee,
+            NetAmount = net,
             Status = succeeded ? PaymentStatus.Completed : PaymentStatus.Failed,
-            Provider = PaymentProvider.MokoAfrika,
+            // A Visa card paid on Makuta's card page counts as card, not mobile money
+            Provider = attempt is { IsCard: true } ? PaymentProvider.MakutaCard : PaymentProvider.Makuta,
             ProviderRef = providerRef,
         };
         db.Payments.Add(row);
@@ -88,13 +98,13 @@ public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, Ca
         {
             await bus.Publish(new PaymentCompletedEvent(
                 payment.AppointmentId, payment.DoctorId, payment.PatientId, DateTime.UtcNow), ct);
-            log.LogInformation("Mobile money payment succeeded for appointment {AppointmentId}: {Amount} (Moko {ProviderRef}, from {Source})",
-                payment.AppointmentId, payment.GrossAmount, providerRef, source);
+            log.LogInformation("Mobile money payment succeeded for appointment {AppointmentId}: {Amount} (Makuta {ProviderRef}, from {Source})",
+                payment.AppointmentId, gross, providerRef, source);
         }
         else
         {
             await bus.Publish(new PaymentFailedEvent(payment.AppointmentId, description, DateTime.UtcNow), ct);
-            log.LogWarning("Mobile money payment failed for appointment {AppointmentId} (Moko {ProviderRef}, from {Source}): {Reason}",
+            log.LogWarning("Mobile money payment failed for appointment {AppointmentId} (Makuta {ProviderRef}, from {Source}): {Reason}",
                 payment.AppointmentId, providerRef, source, description);
         }
         return SettlementOutcome.Recorded;

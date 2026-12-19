@@ -49,7 +49,7 @@ public class AppointmentCancelledConsumer(
         if (msg.CancelledBy == CancelledBy.Doctor)
         {
             await publisher.PublishAsync(msg.DoctorId, Type, "Rendez-vous annulé",
-                $"Vous avez annulé le RDV de {patientName} du {when}. Le patient est remboursé intégralement.");
+                $"Vous avez annulé le RDV de {patientName} du {when}. Le patient récupère la totalité du prix de la consultation.");
             foreach (var r in patientSide)
                 await TellPatientSideAsync(r, $"{doctorName} a annulé votre rendez-vous du {when}.{reason}{money}", lowerFirst: false);
         }
@@ -69,8 +69,8 @@ public class AppointmentCancelledConsumer(
     private static string MoneyLine(AppointmentCancelledEvent msg, bool byInsurance) =>
         !msg.WasPaid ? ""
         : byInsurance ? " Votre assurance ne sera pas facturée."
-        : msg.RefundPercent >= 100 ? " Vous serez remboursé intégralement."
-        : msg.RefundPercent > 0 ? $" Annulé entre {CancellationPolicy.FullRefundFrom.TotalHours:0} h et {CancellationPolicy.HalfRefundFrom.TotalHours:0} h avant : {msg.RefundPercent} % vous sera remboursé."
+        : msg.RefundPercent >= 100 ? " Le prix de la consultation vous sera remboursé intégralement (les frais de paiement ne sont pas remboursés)."
+        : msg.RefundPercent > 0 ? $" Annulé entre {CancellationPolicy.FullRefundFrom.TotalHours:0} h et {CancellationPolicy.HalfRefundFrom.TotalHours:0} h avant : {msg.RefundPercent} % du prix de la consultation vous sera remboursé (les frais de paiement ne sont pas remboursés)."
         : $" Annulé moins de {CancellationPolicy.HalfRefundFrom.TotalHours:0} h avant : pas de remboursement.";
 
     private async Task TellPatientSideAsync(PatientSide.Recipient r, string body, bool lowerFirst = true)

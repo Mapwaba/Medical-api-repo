@@ -48,6 +48,8 @@ builder.Services.AddMassTransit(x =>
         .Endpoint(e => e.Name = "appointment-payment-failed");
     x.AddConsumer<PaymentCompletedConsumer>()
         .Endpoint(e => e.Name = "appointment-payment-completed");
+    x.AddConsumer<PaymentStartedConsumer>()
+        .Endpoint(e => e.Name = "appointment-payment-started");
     x.AddConsumer<InsuranceClaimSubmittedConsumer>()
         .Endpoint(e => e.Name = "appointment-insurance-claim-submitted");
     x.AddConsumer<InsuranceClaimDeclinedConsumer>()

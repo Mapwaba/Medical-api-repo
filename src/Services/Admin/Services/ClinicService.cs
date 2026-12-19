@@ -21,7 +21,9 @@ public class ClinicService(AdminDbContext db, IPublishEndpoint bus) : IClinicSer
             Type = req.Type,
             Address = req.Address,
             City = req.City,
-            Phone = req.Phone
+            Phone = req.Phone,
+            Latitude = req.Latitude,
+            Longitude = req.Longitude
         };
         db.Clinics.Add(clinic);
         await db.SaveChangesAsync();
@@ -41,6 +43,12 @@ public class ClinicService(AdminDbContext db, IPublishEndpoint bus) : IClinicSer
         if (req.City is not null) clinic.City = req.City;
         if (req.Phone is not null) clinic.Phone = string.IsNullOrWhiteSpace(req.Phone) ? null : req.Phone.Trim();
         if (req.IsActive is not null) clinic.IsActive = req.IsActive.Value;
+        if (req.ClearLocation) clinic.Latitude = clinic.Longitude = null;
+        else if (req.Latitude is not null && req.Longitude is not null)
+        {
+            clinic.Latitude = req.Latitude;
+            clinic.Longitude = req.Longitude;
+        }
         clinic.UpdatedAt = DateTime.UtcNow;
 
         await db.SaveChangesAsync();
@@ -76,6 +84,8 @@ public class ClinicService(AdminDbContext db, IPublishEndpoint bus) : IClinicSer
         City: clinic.City,
         Address: clinic.Address,
         Type: clinic.Type,
-        OccurredAt: DateTime.UtcNow
+        OccurredAt: DateTime.UtcNow,
+        Latitude: clinic.Latitude,
+        Longitude: clinic.Longitude
     ));
 }

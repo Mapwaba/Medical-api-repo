@@ -8,17 +8,23 @@ public record CreateClinicRequest(
     [Required] ClinicType Type,
     string? Address,
     [Required] string City,
-    string? Phone
+    string? Phone,
+    double? Latitude = null,
+    double? Longitude = null
 );
 
-// null fields are left unchanged; IsActive switches the clinic on or off for doctors' lists
+// null fields are left unchanged; IsActive switches the clinic on or off for doctors' lists;
+// ClearLocation takes its position off the map
 public record UpdateClinicRequest(
     string? Name,
     ClinicType? Type,
     string? Address,
     string? City,
     string? Phone,
-    bool? IsActive = null
+    bool? IsActive = null,
+    double? Latitude = null,
+    double? Longitude = null,
+    bool ClearLocation = false
 );
 
 // What deleting a clinic did: Deleted, or (when doctors work there) SwitchedOff — kept for them,
@@ -32,14 +38,19 @@ public record ClinicDto(
     Guid Id, string Name, ClinicType Type, string? Address, string City, string? Phone,
     DateTime CreatedAt,
     // false: no longer offered to doctors picking their clinics (see Clinic.IsActive)
-    bool IsActive = true
+    bool IsActive = true,
+    // Its position on the map, for "doctors near me"; null until a doctor or admin sets it
+    double? Latitude = null,
+    double? Longitude = null
 );
 
 // A doctor's own establishment, as shown and edited on the Doctor app's Workplace page.
 // Kept separate from ClinicDto so the Search index and its events don't carry logos.
 public record WorkplaceDto(
     Guid Id, string Name, ClinicType Type, string? Address, string City, string? Phone,
-    string? Email, string? Website, string? Description, string? LogoDataUrl
+    string? Email, string? Website, string? Description, string? LogoDataUrl,
+    double? Latitude = null,
+    double? Longitude = null
 );
 
 public record UpdateWorkplaceRequest(
@@ -51,5 +62,8 @@ public record UpdateWorkplaceRequest(
     [Url, StringLength(300)] string? Website,
     [StringLength(4000)] string? Description,
     // data:image/...;base64,... — capped at ~500 KB of image
-    [StringLength(700_000)] string? LogoDataUrl
+    [StringLength(700_000)] string? LogoDataUrl,
+    // Both null: no position on the map
+    double? Latitude = null,
+    double? Longitude = null
 );

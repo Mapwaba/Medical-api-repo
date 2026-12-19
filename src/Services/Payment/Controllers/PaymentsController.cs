@@ -1,5 +1,4 @@
 using System.Security.Claims;
-using System.Security.Cryptography;
 using System.Text.Json;
 using LandaDoc.Payment.Data;
 using LandaDoc.Payment.Services;
@@ -24,7 +23,7 @@ public class PaymentsController(
     PaymentDbContext db,
     IConfiguration cfg,
     IPublishEndpoint bus,
-    IMokoAfrikaClient moko,
+    IMakutaClient makuta,
     CancellationRefunds refunds,
     ILogger<PaymentsController> log) : ControllerBase
 {
@@ -122,16 +121,15 @@ public class PaymentsController(
         return Ok();
     }
 
-    // Moko Afrika (FreshPay) calls this endpoint after the customer approves or rejects the
-    // mobile money prompt. Two shapes arrive:
-    //  - {"data": "<AES-encrypted JSON>"} with an HMAC X-Signature header: trusted once checked;
-    //  - the plain JSON FreshPay's PayDRC document shows ({"Reference":..., "Trans_Status":...}):
-    //    unsigned, so anyone could post it — only its reference is used, and the outcome recorded
-    //    is the one FreshPay's verify action returns.
-    // Callbacks FreshPay never manages to deliver are caught by MobileMoneyReconciliationService.
-    [HttpPost("webhook/moko")]
+    // Makuta calls this endpoint (the callback URL given to Makuta at onboarding) once a mobile
+    // money transaction is processed: {"scope","status","message","txnId","callbackReference"}.
+    // The callback isn't signed, so anyone could post one: only txnId is taken from it, and the
+    // outcome recorded is the one Makuta's retrieve endpoint returns for that transaction.
+    // Makuta may send the same callback several times; the ledger records it once. Callbacks that
+    // never arrive are caught by MobileMoneyReconciliationService.
+    [HttpPost("webhook/makuta")]
     [AllowAnonymous]
-    public async Task<IActionResult> MokoWebhook([FromServices] MobileMoneySettlement settlement, CancellationToken ct)
+    public async Task<IActionResult> MakutaWebhook([FromServices] MobileMoneySettlement settlement, CancellationToken ct)
     {
         var json = await new StreamReader(Request.Body).ReadToEndAsync(ct);
 
@@ -146,68 +144,53 @@ public class PaymentsController(
         }
         if (root.ValueKind != JsonValueKind.Object) return BadRequest();
 
-        if (root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.String)
-            return await SignedMokoCallbackAsync(data.GetString()!, settlement, ct);
+        var callback = MakutaCallback.From(root);
+        if (callback.TxnId is not { } txnId) return BadRequest();
 
-        var callback = MokoCallback.From(root);
-        if (callback.Reference is null) return BadRequest();
-        return await PlainMokoCallbackAsync(callback, settlement, ct);
-    }
+        // txnId is Makuta's transaction id; the collection's wording also allows it to be our own
+        // reference, so both are matched. Unknown ones are looked up at Makuta all the same: its
+        // answer carries our thirdPartyReference.
+        var attempt = await db.MobileMoneyAttempts.FirstOrDefaultAsync(a => a.ProviderTransactionId == txnId || a.Reference == txnId, ct);
+        var refund = attempt is null
+            ? await db.Refunds.FirstOrDefaultAsync(r => (r.Provider == PaymentProvider.Makuta || r.Provider == PaymentProvider.MakutaCard)
+                && (r.ProviderRef == txnId || r.Reference == txnId), ct)
+            : null;
+        var providerId = attempt?.ProviderTransactionId ?? refund?.ProviderRef ?? txnId;
 
-    private async Task<IActionResult> SignedMokoCallbackAsync(string encryptedData, MobileMoneySettlement settlement, CancellationToken ct)
-    {
-        var signature = Request.Headers["X-Signature"].ToString();
-        if (string.IsNullOrEmpty(signature) || !moko.VerifySignature(encryptedData, signature))
+        var found = await makuta.GetTransactionAsync(providerId, ct);
+        if (!found.Found)
         {
-            log.LogWarning("Moko Afrika webhook rejected: missing or invalid signature");
-            return Unauthorized();
-        }
-
-        MokoCallback callback;
-        try
-        {
-            callback = MokoCallback.From(JsonSerializer.Deserialize<JsonElement>(moko.Decrypt(encryptedData)));
-        }
-        catch (Exception ex) when (ex is CryptographicException or FormatException or JsonException)
-        {
-            return BadRequest();
-        }
-        if (callback.Reference is null) return Ok();
-
-        await settlement.ApplyAsync(callback.Reference, callback.TransactionId, callback.TransStatus, callback.Description, "signed callback", ct);
-        return Ok(new { status = "Callback received successfully" });
-    }
-
-    private async Task<IActionResult> PlainMokoCallbackAsync(MokoCallback callback, MobileMoneySettlement settlement, CancellationToken ct)
-    {
-        // Only references of ours are worth a call to FreshPay: a payment prompt, or a refund credit
-        if (CancellationRefunds.IsRefundReference(callback.Reference))
-        {
-            if (!await db.Refunds.AnyAsync(r => r.Reference == callback.Reference, ct)) return Ok();
-        }
-        else if (MobileMoneySettlement.PaymentIdFrom(callback.Reference!) is not { } paymentId
-            || !await db.Payments.AnyAsync(p => p.Id == paymentId, ct))
-            return Ok();
-
-        // Ask FreshPay by our reference, then by its own id if it doesn't find that
-        var verified = await moko.VerifyAsync(callback.Reference!, ct);
-        if (!verified.Found && callback.TransactionId is { } providerId)
-            verified = await moko.VerifyAsync(providerId, ct);
-        if (!verified.Found)
-        {
-            log.LogWarning("Moko Afrika callback for {Reference} not confirmed by FreshPay ({Reason}); left for reconciliation",
-                callback.Reference, verified.Description);
+            log.LogWarning("Makuta callback for {TxnId} not confirmed by Makuta ({Reason}); left for reconciliation",
+                txnId, found.Description);
             return Ok();
         }
 
-        if (!string.Equals(verified.TransStatus, callback.TransStatus, StringComparison.OrdinalIgnoreCase))
-            log.LogWarning("Moko Afrika callback for {Reference} said {CallbackStatus} but FreshPay says {VerifiedStatus}; recording FreshPay's",
-                callback.Reference, callback.TransStatus, verified.TransStatus);
+        var reference = found.Reference ?? attempt?.Reference ?? refund?.Reference;
+        if (reference is null || !await IsOursAsync(reference, ct))
+        {
+            log.LogInformation("Makuta callback for {TxnId} isn't about a LandaDoc payment or refund ({Reference}); ignored", txnId, reference);
+            return Ok();
+        }
+        if ((attempt is not null && attempt.Reference != reference) || (refund is not null && refund.Reference != reference))
+        {
+            log.LogWarning("Makuta callback for {TxnId}: Makuta's reference {Reference} isn't the one LandaDoc sent; ignored", txnId, reference);
+            return Ok();
+        }
 
-        await settlement.ApplyAsync(callback.Reference!, verified.TransactionId ?? callback.TransactionId,
-            verified.TransStatus, verified.Description ?? callback.Description, "plain callback, verified", ct);
-        return Ok(new { status = "Callback received successfully" });
+        if (callback.Status is not null && !string.Equals(found.Status, callback.Status, StringComparison.OrdinalIgnoreCase))
+            log.LogWarning("Makuta callback for {Reference} said {CallbackStatus} but Makuta's record says {Status}; recording the record",
+                reference, callback.Status, found.Status);
+
+        await settlement.ApplyAsync(reference, found.TransactionId ?? providerId, found.Status,
+            found.Description ?? callback.Message, "callback, confirmed by Makuta", ct);
+        return Ok(new { status = "received" });
     }
+
+    // A payment prompt of ours ("<payment id N>_<guid N>") or a refund we sent ("rf_…")
+    private async Task<bool> IsOursAsync(string reference, CancellationToken ct) =>
+        CancellationRefunds.IsRefundReference(reference)
+            ? await db.Refunds.AnyAsync(r => r.Reference == reference, ct)
+            : MobileMoneySettlement.PaymentIdFrom(reference) is { } paymentId && await db.Payments.AnyAsync(p => p.Id == paymentId, ct);
 
     [HttpPost("{id:guid}/initiate")]
     [Authorize(Roles = "Patient")]
@@ -220,38 +203,30 @@ public class PaymentsController(
 
         // The patient pays, or the family member who booked for them (always the case for a
         // dependant, who has no account)
+        var checkout = Checkout;
+        payment = await checkout.BookingRowAsync(payment);
         var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
         if (payment.PatientId != callerId && payment.BookedByUserId != callerId) return Forbid();
-        // The ledger's latest row says where the booking stands (the Pending row opened at booking
-        // never changes): one already paid, refunded or cancelled can't be paid. A failed prompt
-        // can still be tried again.
-        var latest = await db.Payments
-            .Where(p => p.AppointmentId == payment.AppointmentId)
-            .OrderByDescending(p => p.CreatedAt)
-            .FirstAsync();
-        if (payment.Status != PaymentStatus.Pending
-            || latest.Status is PaymentStatus.Completed or PaymentStatus.Refunded
-            || latest.ProviderRef == CancellationRefunds.CancelledRef(payment.AppointmentId))
-            return Conflict(new { error = "Payment is not in a payable state" });
-
-        // A claim waiting for the doctor's review already covers this booking
-        var claimUnderReview = await db.InsuranceClaims.AnyAsync(c =>
-            c.PaymentId == payment.Id && c.Status == InsuranceClaimStatus.Submitted);
-        if (claimUnderReview)
-            return Conflict(new { error = "An insurance claim for this booking is waiting for the doctor's review" });
+        if (await checkout.RefusalAsync(payment) is { } refusal) return refusal;
 
         // Card isn't offered where the payer lives (DRC: mobile money or insurance only)
-        if (!PaymentMethods.IsAllowed(request.Provider, User.FindFirstValue(PaymentMethods.CountryClaim)))
+        var country = User.FindFirstValue(PaymentMethods.CountryClaim);
+        if (!PaymentMethods.IsAllowed(request.Provider, country))
             return BadRequest(new { error = "This payment method isn't available in your country" });
 
         return request.Provider switch
         {
             PaymentProvider.Stripe => await InitiateStripeAsync(payment),
-            PaymentProvider.MokoAfrika => await InitiateMokoAsync(payment, request),
+            PaymentProvider.Makuta => await checkout.MobileMoneyAsync(payment, request.PhoneNumber, request.Operator, request.PatientFullName),
+            PaymentProvider.MakutaCard => User.FindFirstValue(ClaimTypes.Email) is { Length: > 0 } email
+                ? await checkout.CardAsync(payment, request.PhoneNumber, request.PatientFullName, country, email)
+                : BadRequest(new { error = "Your account needs an email address to pay by card", code = "email_missing" }),
             PaymentProvider.Insurance => await InitiateInsuranceAsync(payment, request),
             _ => BadRequest()
         };
     }
+
+    private MakutaCheckout Checkout => new(db, cfg, bus, makuta, log);
 
     // No money moves now: the claim goes to the doctor, who checks the patient's cover and
     // approves it (booking confirmed, insurer billed later) or declines it.
@@ -328,59 +303,6 @@ public class PaymentsController(
         log.LogInformation("Card checkout opened for appointment {AppointmentId}: {Amount} (Stripe session {SessionId})",
             payment.AppointmentId, payment.GrossAmount, session.Id);
         return Ok(new InitiatePaymentResponse(PaymentProvider.Stripe, session.Url, null));
-    }
-
-    private async Task<IActionResult> InitiateMokoAsync(Models.Payment payment, InitiatePaymentRequest request)
-    {
-        if (string.IsNullOrWhiteSpace(request.PhoneNumber) || request.Operator is null
-            || string.IsNullOrWhiteSpace(request.PatientFullName))
-        {
-            return BadRequest(new { error = "Phone number, operator, and full name are required for mobile money" });
-        }
-        // Mobile money here is Congolese: the number must be a valid DRC one
-        if (!PhoneNumbers.IsDrcNumber(request.PhoneNumber))
-            return BadRequest(new { error = "Enter a valid Congolese (+243) mobile money number", code = "phone_invalid" });
-        var phoneNumber = PhoneNumbers.Normalize(request.PhoneNumber, PhoneNumbers.DefaultCountry)!;
-
-        var nameParts = request.PatientFullName.Trim().Split(' ', 2);
-        var firstName = nameParts[0];
-        var lastName = nameParts.Length > 1 ? nameParts[1] : nameParts[0];
-        var email = User.FindFirstValue(ClaimTypes.Email) ?? $"{payment.PatientId}@landadoc.local";
-
-        var callbackBase = cfg["MokoAfrika:CallbackBaseUrl"]!.TrimEnd('/');
-        // A fresh reference per attempt (Moko requires uniqueness for retries); the leading
-        // segment is payment.Id in "N" format so the webhook can correlate the callback back
-        // to this ledger row without any extra state.
-        var reference = $"{payment.Id:N}_{Guid.NewGuid():N}";
-
-        var result = await moko.InitiateDebitAsync(
-            reference, payment.GrossAmount, phoneNumber, request.Operator.Value,
-            firstName, lastName, email, $"{callbackBase}/api/payments/webhook/moko");
-
-        if (!result.Success)
-        {
-            log.LogWarning("Moko Afrika refused to start a payment for appointment {AppointmentId}: {Comment}",
-                payment.AppointmentId, result.Comment);
-            return UnprocessableEntity(new { error = result.Comment ?? "Could not start the mobile money payment" });
-        }
-
-        // Remembered so the reconciliation job can ask FreshPay about it if no callback comes
-        db.MobileMoneyAttempts.Add(new Models.MobileMoneyAttempt
-        {
-            PaymentId = payment.Id,
-            Reference = reference,
-            ProviderTransactionId = result.TransactionId,
-            Operator = request.Operator.Value,
-            PhoneNumber = phoneNumber,
-            PayerName = request.PatientFullName.Trim(),
-            Amount = payment.GrossAmount,
-        });
-        await db.SaveChangesAsync();
-
-        log.LogInformation("Mobile money prompt sent for appointment {AppointmentId}: {Amount} via {Operator}",
-            payment.AppointmentId, payment.GrossAmount, request.Operator);
-        return Ok(new InitiatePaymentResponse(
-            PaymentProvider.MokoAfrika, null, "Check your phone to approve the payment."));
     }
 
     [HttpGet("{id:guid}")]

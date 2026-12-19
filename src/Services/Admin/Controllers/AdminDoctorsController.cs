@@ -137,6 +137,6 @@ public class AdminDoctorsController(IDoctorProfileService doctors, ILogger<Admin
     internal static DoctorProfileDto MapToDto(Models.DoctorProfile d) => new(
         d.Id, d.UserId, d.FirstName, d.LastName, d.Specialty, d.Bio, d.LicenseNumber,
         d.ConsultationFee,
-        d.Clinics.Select(c => new ClinicDto(c.Id, c.Name, c.Type, c.Address, c.City, c.Phone, c.CreatedAt)).ToList(),
+        d.Clinics.Select(c => new ClinicDto(c.Id, c.Name, c.Type, c.Address, c.City, c.Phone, c.CreatedAt, Latitude: c.Latitude, Longitude: c.Longitude)).ToList(),
         d.Status, d.CreatedAt, d.PhotoDataUrl);
 }

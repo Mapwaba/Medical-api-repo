@@ -18,6 +18,10 @@ public class Clinic
     // Offered to doctors in the clinic lists they pick from. A clinic switched off stays with the
     // doctors who already work there (and patients still see it on them).
     public bool IsActive { get; set; } = true;
+    // Where it is on the map, for patients looking for doctors near them. Set by a doctor who
+    // works there or an admin; without it patients only get the distance to its town.
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 

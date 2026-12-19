@@ -190,27 +190,32 @@ services:
         fromDatabase:
           name: landadoc-db
           property: connectionString
-      - key: MokoAfrika__CallbackBaseUrl
-        value: https://landadoc-payment.onrender.com
-      # FreshPay gateway: https://sandbox.gofreshpay.com/api/v1/gateway while testing (its test
-      # numbers only work there), https://api.gofreshpay.com/api/v1/gateway for real money.
-      # Left empty, the service uses the production address from appsettings.json.
-      - key: MokoAfrika__BaseUrl
-        sync: false
+      # Makuta Payment Gateway (mobile money): "dev" = Makuta's test environment
+      # (dev-pg.makuta.cash), "prod" = real money (pg.makuta.cash). Give Makuta the callback URL
+      # https://landadoc-payment.onrender.com/api/payments/webhook/makuta at onboarding.
+      - key: Makuta__Environment
+        value: dev
+      # Makuta's fee is added on top of the consultation price: the patient pays price + fee and
+      # the doctor receives the full price (also the default when blank)
+      - key: Makuta__FeeMode
+        value: ADD
       - key: Frontend__PatientBaseUrl
         sync: false # the Patient app's Vercel URL
+      # Payment links (someone else pays) read the appointment from Appointment
+      - key: Services__AppointmentBaseUrl
+        value: https://landadoc-appointment.onrender.com
       - key: Stripe__SecretKey
         sync: false
       - key: Stripe__WebhookSecret
         sync: false
-      - key: MokoAfrika__MerchantId
+      - key: Makuta__ClientId
         sync: false
-      - key: MokoAfrika__MerchantSecret
+      - key: Makuta__ClientSecret
         sync: false
-      - key: MokoAfrika__HmacKey
-        sync: false
-      - key: MokoAfrika__AesKey
-        sync: false
+      - key: Makuta__Extension
+        sync: false # the X-Extension Makuta issues to LandaDoc
+      - key: Makuta__PrivateKey
+        sync: false # LandaDoc's RSA private key (PEM); Makuta has the public half
 
   - type: web
     name: landadoc-notification
