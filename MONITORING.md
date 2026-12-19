@@ -62,15 +62,15 @@ A service can crash, fail to start after a deploy, or lose its database or Rabbi
 3. Repeat for each service:
 
    ```
-   https://identity.api.landadoc.fr/health
-   https://appointment.api.landadoc.fr/health
-   https://availability.api.landadoc.fr/health
-   https://payment.api.landadoc.fr/health
-   https://notification.api.landadoc.fr/health
-   https://admin.api.landadoc.fr/health
-   https://search.api.landadoc.fr/health
-   https://document.api.landadoc.fr/health
-   https://review.api.landadoc.fr/health
+   https://landadoc-identity.up.railway.app/health
+   https://landadoc-appointment.up.railway.app/health
+   https://landadoc-availability.up.railway.app/health
+   https://landadoc-payment.up.railway.app/health
+   https://landadoc-notification.up.railway.app/health
+   https://landadoc-admin.up.railway.app/health
+   https://landadoc-search.up.railway.app/health
+   https://landadoc-document.up.railway.app/health
+   https://landadoc-review.up.railway.app/health
    ```
 
 ## Finding things

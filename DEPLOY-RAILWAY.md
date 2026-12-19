@@ -9,21 +9,21 @@
 | Document file storage | Cloudflare R2, or any S3-compatible bucket |
 | Patient / Doctor / Admin web apps | 3 Vercel projects, built by [deploy/vercel/build.sh](https://github.com/Mapwaba/Appointment-repo/blob/main/deploy/vercel/build.sh) |
 
-The services answer on LandaDoc's own domain, one address per service:
+Each service has a public address of its own, given by Railway (until LandaDoc has its own domain, see section 4):
 
 | Service | Address |
 |---|---|
-| Identity | `https://identity.api.landadoc.fr` |
-| Appointment | `https://appointment.api.landadoc.fr` |
-| Availability | `https://availability.api.landadoc.fr` |
-| Payment | `https://payment.api.landadoc.fr` |
-| Notification | `https://notification.api.landadoc.fr` |
-| Admin | `https://admin.api.landadoc.fr` |
-| Search | `https://search.api.landadoc.fr` |
-| Document | `https://document.api.landadoc.fr` |
-| Review | `https://review.api.landadoc.fr` |
+| Identity | `https://landadoc-identity.up.railway.app` |
+| Appointment | `https://landadoc-appointment.up.railway.app` |
+| Availability | `https://landadoc-availability.up.railway.app` |
+| Payment | `https://landadoc-payment.up.railway.app` |
+| Notification | `https://landadoc-notification.up.railway.app` |
+| Admin | `https://landadoc-admin.up.railway.app` |
+| Search | `https://landadoc-search.up.railway.app` |
+| Document | `https://landadoc-document.up.railway.app` |
+| Review | `https://landadoc-review.up.railway.app` |
 
-The web apps ([deploy/vercel/appsettings.Production.json](https://github.com/Mapwaba/Appointment-repo/blob/main/deploy/vercel/appsettings.Production.json)) and the mobile apps ([config.dart](https://github.com/Mapwaba/landadoc-repo/blob/main/src/Mobile/landadoc_common/lib/src/config.dart)) use these addresses. Because the addresses are LandaDoc's own, a future change of host only means repointing the DNS records. The apps, Makuta and Stripe don't change.
+The web apps ([deploy/vercel/appsettings.Production.json](https://github.com/Mapwaba/Appointment-repo/blob/main/deploy/vercel/appsettings.Production.json)) and the mobile apps ([config.dart](https://github.com/Mapwaba/landadoc-repo/blob/main/src/Mobile/landadoc_common/lib/src/config.dart)) use these addresses. They only work if each service has exactly the name shown in section 3.
 
 ## Cost
 
@@ -149,7 +149,7 @@ S3__BucketName="landadoc-documents"
 
 ```
 Services__AppointmentBaseUrl="http://${{landadoc-appointment.RAILWAY_PRIVATE_DOMAIN}}:8080"
-Frontend__PatientBaseUrl="https://www.landadoc.fr"
+Frontend__PatientBaseUrl="https://landadoc-patient.vercel.app"
 Makuta__Environment="dev"
 Makuta__FeeMode="ADD"
 Makuta__ClientId=""
@@ -181,18 +181,18 @@ Create Appointment before Identity, Review, Document and Payment, so that their 
 
 Each service creates its own tables in Neon on first start (`Database__MigrateOnStartup=true`).
 
-## 4. Addresses on landadoc.fr
+## 4. Public addresses
 
 For each service:
 
-1. In Railway, open the service → **Settings → Networking → Custom Domain**. Enter its address from the table at the top, e.g. `identity.api.landadoc.fr`, with port **8080**.
-2. Railway shows the DNS records to create: a **CNAME** (target ending in `.up.railway.app`), and sometimes a **TXT** record to prove the domain is yours.
-3. In OVH, open **Domain names → landadoc.fr → DNS zone → Add an entry** and create each record Railway shows. For `identity.api.landadoc.fr`, the subdomain field is `identity.api`. CNAME targets end with a dot in OVH's form.
-4. Back in Railway, wait for the domain to show as verified. Railway issues the HTTPS certificate itself, usually within minutes. OVH DNS changes can take up to an hour.
+1. In Railway, open the service → **Settings → Networking → Generate Domain**, with port **8080**.
+2. Click the pencil next to the address Railway gives and change it to the one in the table at the top, e.g. `landadoc-identity.up.railway.app`. The web and mobile apps expect exactly these names.
 
-Then check that `https://identity.api.landadoc.fr/health` and the other eight `/health` addresses each return `{"status":"healthy"}`.
+Then check that `https://landadoc-identity.up.railway.app/health` and the other eight `/health` addresses each return `{"status":"healthy"}`.
 
-Don't create a record for `api.landadoc.fr` itself, and leave the existing website and mail records (see [CUSTOM-DOMAIN.md](https://github.com/Mapwaba/Appointment-repo/blob/main/CUSTOM-DOMAIN.md)) alone.
+### Later: LandaDoc's own domain
+
+Once LandaDoc has a domain, give each service an address such as `identity.api.<domain>` (service → **Settings → Networking → Custom Domain**, port 8080) and create the CNAME and TXT records Railway shows at the domain's registrar. Then switch [deploy/vercel/appsettings.Production.json](https://github.com/Mapwaba/Appointment-repo/blob/main/deploy/vercel/appsettings.Production.json) and the mobile apps' [config.dart](https://github.com/Mapwaba/landadoc-repo/blob/main/src/Mobile/landadoc_common/lib/src/config.dart) to the new addresses, build new APKs, and send Makuta and Stripe the new Payment address (section 6). After that, a change of host only means repointing the DNS records.
 
 ## 5. Frontends on Vercel
 
@@ -208,16 +208,16 @@ To create them from scratch: **Add New → Project → import `Mapwaba/Appointme
 
 - Set Framework Preset to **Other** and leave the build settings alone. Each folder's `vercel.json` supplies them.
 - Keep **"Include files outside the root directory"** enabled (it's the default).
-- The `landadoc.fr` website addresses are set up as described in [CUSTOM-DOMAIN.md](https://github.com/Mapwaba/Appointment-repo/blob/main/CUSTOM-DOMAIN.md).
+- The apps are used at their `vercel.app` addresses (`https://landadoc-patient.vercel.app` and so on). [CUSTOM-DOMAIN.md](https://github.com/Mapwaba/Appointment-repo/blob/main/CUSTOM-DOMAIN.md) describes how a domain of LandaDoc's own was connected to them before.
 
 ## 6. Webhooks
 
-- Stripe → webhook endpoint `https://payment.api.landadoc.fr/api/payments/webhook/stripe`.
-- Makuta → callback URL `https://payment.api.landadoc.fr/api/payments/webhook/makuta`. Makuta registers this URL at onboarding, not per request, so send it to Makuta.
+- Stripe → webhook endpoint `https://landadoc-payment.up.railway.app/api/payments/webhook/stripe`.
+- Makuta → callback URL `https://landadoc-payment.up.railway.app/api/payments/webhook/makuta`. Makuta registers this URL at onboarding, not per request, so send it to Makuta.
 
 ## 7. Mobile apps
 
-The Android apps call the `*.api.landadoc.fr` addresses. Apps built before the move call the old `onrender.com` addresses and stop working once those services are gone, so give users the new APKs.
+The Android apps call the `landadoc-*.up.railway.app` addresses, and open the websites at their `vercel.app` addresses. Apps built before the move call the old `onrender.com` addresses and stop working once those services are gone, so give users the new APKs.
 
 ## Redeploying
 
