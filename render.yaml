@@ -1,4 +1,4 @@
-# Render Blueprint for the LandaDoc backend (free-tier demo).
+# Render Blueprint for the LandaDoc backend: paid always-on plans (starter = 0.5 CPU / 512 MB, $7 each; Postgres basic-1gb; Key Value starter).
 # See DEPLOY-RENDER.md for the step-by-step setup, including the values
 # you must add by hand to the `landadoc-shared` environment group.
 #
@@ -8,7 +8,7 @@
 
 databases:
   - name: landadoc-db
-    plan: free
+    plan: basic-1gb
     region: frankfurt
     postgresMajorVersion: "16"
     databaseName: landadoc_db
@@ -40,14 +40,14 @@ envVarGroups:
 services:
   - type: keyvalue
     name: landadoc-redis
-    plan: free
+    plan: starter
     region: frankfurt
     ipAllowList: [] # internal connections only
 
   - type: web
     name: landadoc-identity
     runtime: docker
-    plan: free
+    plan: starter
     region: frankfurt
     dockerfilePath: ./docker/Dockerfile.service
     dockerContext: .
@@ -70,7 +70,7 @@ services:
   - type: web
     name: landadoc-appointment
     runtime: docker
-    plan: free
+    plan: starter
     region: frankfurt
     dockerfilePath: ./docker/Dockerfile.service
     dockerContext: .
@@ -89,7 +89,7 @@ services:
   - type: web
     name: landadoc-availability
     runtime: docker
-    plan: free
+    plan: starter
     region: frankfurt
     dockerfilePath: ./docker/Dockerfile.service
     dockerContext: .
@@ -113,7 +113,7 @@ services:
   - type: web
     name: landadoc-admin
     runtime: docker
-    plan: free
+    plan: starter
     region: frankfurt
     dockerfilePath: ./docker/Dockerfile.service
     dockerContext: .
@@ -132,7 +132,7 @@ services:
   - type: web
     name: landadoc-review
     runtime: docker
-    plan: free
+    plan: starter
     region: frankfurt
     dockerfilePath: ./docker/Dockerfile.service
     dockerContext: .
@@ -155,7 +155,7 @@ services:
   - type: web
     name: landadoc-search
     runtime: docker
-    plan: free
+    plan: starter
     region: frankfurt
     dockerfilePath: ./docker/Dockerfile.service
     dockerContext: .
@@ -175,7 +175,7 @@ services:
   - type: web
     name: landadoc-payment
     runtime: docker
-    plan: free
+    plan: starter
     region: frankfurt
     dockerfilePath: ./docker/Dockerfile.service
     dockerContext: .
@@ -220,7 +220,7 @@ services:
   - type: web
     name: landadoc-notification
     runtime: docker
-    plan: free
+    plan: starter
     region: frankfurt
     dockerfilePath: ./docker/Dockerfile.service
     dockerContext: .
@@ -249,7 +249,7 @@ services:
   - type: web
     name: landadoc-document
     runtime: docker
-    plan: free
+    plan: starter
     region: frankfurt
     dockerfilePath: ./docker/Dockerfile.service
     dockerContext: .
