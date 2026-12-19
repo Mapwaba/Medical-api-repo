@@ -1,4 +1,5 @@
-# Render Blueprint for the LandaDoc backend: paid always-on plans (starter = 0.5 CPU / 512 MB, $7 each; Postgres basic-1gb; Key Value starter).
+# Render Blueprint for the LandaDoc backend: paid always-on plans (starter = 0.5 CPU / 512 MB, $7 each; Key Value starter).
+# The database is on Neon (neon.tech), not Render: its address goes in the landadoc-shared group.
 # See DEPLOY-RENDER.md for the step-by-step setup, including the values
 # you must add by hand to the `landadoc-shared` environment group.
 #
@@ -6,20 +7,15 @@
 # service's environment variables to `docker build` as build args, which is
 # how PROJECT_PATH / ASSEMBLY_NAME reach the Dockerfile.
 
-databases:
-  - name: landadoc-db
-    plan: basic-1gb
-    region: frankfurt
-    postgresMajorVersion: "16"
-    databaseName: landadoc_db
-    ipAllowList: [] # internal connections only
-
 envVarGroups:
-  # Non-secret settings shared by all 9 services. Add these by hand in the
+  # Settings shared by all 9 services. Add these by hand in the
   # dashboard afterwards (Render keeps dashboard-added keys on every sync):
   #   RabbitMq__Host, RabbitMq__VirtualHost, RabbitMq__Username, RabbitMq__Password
   #   Cors__AllowedOrigins__0/1/2  (the three Vercel URLs)
   #   BetterStack__SourceToken, BetterStack__Endpoint  (optional: central logs, see MONITORING.md)
+  #   ConnectionStrings__Conx  (secret: the Neon database, POOLED address whose host contains "-pooler",
+  #     postgresql://user:pass@ep-xxx-pooler.eu-central-1.aws.neon.tech/neondb?sslmode=require
+  #     without "&channel_binding=require", which Npgsql does not accept)
   - name: landadoc-shared
     envVars:
       - key: ASPNETCORE_ENVIRONMENT
@@ -58,10 +54,6 @@ services:
         value: src/Services/Identity/LandaDoc.Identity.csproj
       - key: ASSEMBLY_NAME
         value: LandaDoc.Identity
-      - key: ConnectionStrings__Conx
-        fromDatabase:
-          name: landadoc-db
-          property: connectionString
       # The Patients page asks Appointment which patients a doctor has seen.
       # Free services can't receive private-network traffic, so this uses the public URL.
       - key: Services__AppointmentBaseUrl
@@ -81,10 +73,6 @@ services:
         value: src/Services/Appointment/LandaDoc.Appointment.csproj
       - key: ASSEMBLY_NAME
         value: LandaDoc.Appointment
-      - key: ConnectionStrings__Conx
-        fromDatabase:
-          name: landadoc-db
-          property: connectionString
 
   - type: web
     name: landadoc-availability
@@ -100,10 +88,6 @@ services:
         value: src/Services/Availability/LandaDoc.Availability.csproj
       - key: ASSEMBLY_NAME
         value: LandaDoc.Availability
-      - key: ConnectionStrings__Conx
-        fromDatabase:
-          name: landadoc-db
-          property: connectionString
       - key: ConnectionStrings__Redis
         fromService:
           type: keyvalue
@@ -124,10 +108,6 @@ services:
         value: src/Services/Admin/LandaDoc.Admin.csproj
       - key: ASSEMBLY_NAME
         value: LandaDoc.Admin
-      - key: ConnectionStrings__Conx
-        fromDatabase:
-          name: landadoc-db
-          property: connectionString
 
   - type: web
     name: landadoc-review
@@ -143,10 +123,6 @@ services:
         value: src/Services/Review/LandaDoc.Review.csproj
       - key: ASSEMBLY_NAME
         value: LandaDoc.Review
-      - key: ConnectionStrings__Conx
-        fromDatabase:
-          name: landadoc-db
-          property: connectionString
       # Free services can't receive private-network traffic, so this goes
       # over the public URL. Fix it if Render added a suffix to the name.
       - key: Services__AppointmentBaseUrl
@@ -186,10 +162,6 @@ services:
         value: src/Services/Payment/LandaDoc.Payment.csproj
       - key: ASSEMBLY_NAME
         value: LandaDoc.Payment
-      - key: ConnectionStrings__Conx
-        fromDatabase:
-          name: landadoc-db
-          property: connectionString
       # Makuta Payment Gateway (mobile money): "dev" = Makuta's test environment
       # (dev-pg.makuta.cash), "prod" = real money (pg.makuta.cash). Give Makuta the callback URL
       # https://landadoc-payment.onrender.com/api/payments/webhook/makuta at onboarding.
@@ -231,10 +203,6 @@ services:
         value: src/Services/Notification/LandaDoc.Notification.csproj
       - key: ASSEMBLY_NAME
         value: LandaDoc.Notification
-      - key: ConnectionStrings__Conx
-        fromDatabase:
-          name: landadoc-db
-          property: connectionString
       - key: Twilio__AccountSid
         sync: false
       - key: Twilio__AuthToken
@@ -260,10 +228,6 @@ services:
         value: src/Services/Document/LandaDoc.Document.csproj
       - key: ASSEMBLY_NAME
         value: LandaDoc.Document
-      - key: ConnectionStrings__Conx
-        fromDatabase:
-          name: landadoc-db
-          property: connectionString
       # Any S3-compatible bucket, e.g. Cloudflare R2:
       #   https://<account-id>.r2.cloudflarestorage.com
       - key: S3__ServiceUrl

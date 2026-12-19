@@ -5,7 +5,7 @@ This setup is for demos. For production, use the VPS setup in [DEPLOY.md](DEPLOY
 | Piece | Where it runs |
 |---|---|
 | 9 backend services | Render free web services, built from `docker/Dockerfile.service` (defined in [render.yaml](render.yaml)) |
-| Postgres (all 8 database-backed services share it) | Render free Postgres |
+| Postgres (all 8 database-backed services share it) | Neon (neon.tech), AWS Frankfurt region |
 | Redis | Render free Key Value |
 | RabbitMQ | CloudAMQP free plan |
 | Document file storage | Cloudflare R2, or any S3-compatible bucket |
@@ -14,11 +14,12 @@ This setup is for demos. For production, use the VPS setup in [DEPLOY.md](DEPLOY
 ## Free-tier limits
 
 - **Services sleep after 15 minutes idle.** The first request after that takes 30–60 seconds. A sleeping service doesn't consume RabbitMQ messages, run the booking-expiry sweep or run Hangfire jobs. Messages wait in CloudAMQP until the service wakes.
-- **Free Postgres expires after 30 days.** Render deletes it after a grace period, so upgrade it or recreate it.
+- **Neon's free database sleeps after a few idle minutes.** The first query after that is a little slower; storage is small (about 0.5 GB). Check Neon's pricing page for the current limits.
 - **Free instance hours are shared.** A workspace gets 750 per month across all services. Sleeping services don't use any.
 
 ## 1. Accounts outside Render
 
+1. **Neon:** create a project named `landadoc` in region **AWS Europe Central 1 (Frankfurt)**. Under **Connect**, copy the **pooled** address (its host contains `-pooler`) and remove `&channel_binding=require` from the end: Npgsql doesn't accept that option. Keep `?sslmode=require`. To move existing data from another Postgres: `docker run --rm -it postgres:17 sh -c "pg_dump --no-owner --no-acl -Fc 'OLD_URL' | pg_restore --no-owner --no-acl -d 'NEON_DIRECT_URL'"`, using Neon's **direct** (not pooled) address.
 1. **CloudAMQP:** create a free instance, choosing the AWS `eu-central-1` region (close to Render's Frankfurt). From its details page, note the **host**, **user**, **password** and **vhost**. On CloudAMQP the vhost usually has the same value as the user.
 2. **Cloudflare R2:**
    1. Create a bucket named `landadoc-documents`.
@@ -45,6 +46,7 @@ This setup is for demos. For production, use the VPS setup in [DEPLOY.md](DEPLOY
    | `Cors__AllowedOrigins__0` | `https://landadoc-patient.vercel.app` |
    | `Cors__AllowedOrigins__1` | `https://landadoc-doctor.vercel.app` |
    | `Cors__AllowedOrigins__2` | `https://landadoc-admin.vercel.app` |
+   | `ConnectionStrings__Conx` | Neon pooled address from step 1 |
 
    Blueprint syncs keep keys you add in the dashboard, so you only do this once.
 5. Redeploy every service: open each one → **Manual Deploy → Deploy latest commit**. Each service creates its own tables on first boot (`Database__MigrateOnStartup=true`).
