@@ -1,0 +1,230 @@
+# Deploying LandaDoc to Railway + Neon + Vercel
+
+| Piece | Where it runs |
+|---|---|
+| 9 backend services | Railway, one service each, all built from `docker/Dockerfile.service` (settings in [railway.json](railway.json)) |
+| Postgres (shared by the 8 services that have a database) | Neon (neon.tech), AWS Frankfurt |
+| Redis (Availability and Search) | Railway Redis, in the same Railway project |
+| RabbitMQ | CloudAMQP free plan |
+| Document file storage | Cloudflare R2, or any S3-compatible bucket |
+| Patient / Doctor / Admin web apps | 3 Vercel projects, built by [deploy/vercel/build.sh](https://github.com/Mapwaba/Appointment-repo/blob/main/deploy/vercel/build.sh) |
+
+The services answer on LandaDoc's own domain, one address per service:
+
+| Service | Address |
+|---|---|
+| Identity | `https://identity.api.landadoc.fr` |
+| Appointment | `https://appointment.api.landadoc.fr` |
+| Availability | `https://availability.api.landadoc.fr` |
+| Payment | `https://payment.api.landadoc.fr` |
+| Notification | `https://notification.api.landadoc.fr` |
+| Admin | `https://admin.api.landadoc.fr` |
+| Search | `https://search.api.landadoc.fr` |
+| Document | `https://document.api.landadoc.fr` |
+| Review | `https://review.api.landadoc.fr` |
+
+The web apps ([deploy/vercel/appsettings.Production.json](https://github.com/Mapwaba/Appointment-repo/blob/main/deploy/vercel/appsettings.Production.json)) and the mobile apps ([config.dart](https://github.com/Mapwaba/landadoc-repo/blob/main/src/Mobile/landadoc_common/lib/src/config.dart)) use these addresses. Because the addresses are LandaDoc's own, a future change of host only means repointing the DNS records. The apps, Makuta and Stripe don't change.
+
+## Cost
+
+Railway charges for the memory and CPU each service actually uses, about $10 per GB of memory and $20 per vCPU each month. The Hobby plan's $5 fee counts toward that use. Expect roughly $30–50 a month for the 9 services and Redis at low traffic. Neon, CloudAMQP, R2 and Vercel stay free at LandaDoc's current size. Check each provider's pricing page for current figures.
+
+## 1. Accounts outside Railway and Vercel
+
+1. **Neon:** a project in region **AWS Europe Central 1 (Frankfurt)**. Under **Connect**, turn on **Connection pooling** and copy the address (its host contains `-pooler`). Remove `&channel_binding=require` from the end, because Npgsql doesn't accept it. Keep `?sslmode=require`. The services create their tables themselves on first start.
+2. **CloudAMQP:** a free instance in AWS `eu-central-1`. From its details page, note the **host**, **user**, **password** and **vhost**. On CloudAMQP the vhost usually has the same value as the user.
+3. **Cloudflare R2:**
+   1. Create a bucket named `landadoc-documents`.
+   2. Create an R2 API token with Object Read & Write permission on that bucket. Note the **Access Key ID** and **Secret Access Key**.
+   3. Note the S3 endpoint: `https://<account-id>.r2.cloudflarestorage.com`.
+4. **A JWT secret:** a long random value that all 9 services share. In PowerShell:
+
+   ```powershell
+   [Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }) -as [byte[]])
+   ```
+
+## 2. Railway project
+
+1. Sign up at [railway.com](https://railway.com) and choose the **Hobby** plan.
+2. In **Account Settings → Integrations**, connect GitHub. Give the Railway app access to `Mapwaba/Medical-api-repo`. The Mapwaba account owner may need to approve it.
+3. Click **New Project → Empty Project** and name it `landadoc`.
+4. Add the shared values once. Open **Project Settings → Shared Variables** and add:
+
+   | Key | Value |
+   |---|---|
+   | `ConnectionStrings__Conx` | the Neon address from step 1.1 |
+   | `Jwt__Secret` | the value from step 1.4 |
+   | `RabbitMq__Host` | CloudAMQP host, e.g. `rat.rmq2.cloudamqp.com` |
+   | `RabbitMq__VirtualHost` | CloudAMQP vhost |
+   | `RabbitMq__Username` | CloudAMQP user |
+   | `RabbitMq__Password` | CloudAMQP password |
+
+5. Add Redis: in the project, click **Create → Database → Redis**. Keep the name `Redis`.
+
+## 3. The 9 services
+
+Repeat these steps for each service in the table below.
+
+1. In the project, click **Create → GitHub Repo → `Mapwaba/Medical-api-repo`**.
+2. Open the new service. Under **Settings**:
+   - **Service name:** the name from the table, e.g. `landadoc-identity`.
+   - **Region** (under Deploy): **EU West (Amsterdam)**, close to Neon in Frankfurt.
+   - Leave **Root Directory** empty. Railway reads [railway.json](railway.json), which builds `docker/Dockerfile.service` and checks `/health` before switching to a new version.
+3. Open **Variables → Raw Editor**. Paste the common block below, then add the service's own lines from its section further down. Click **Update Variables**.
+4. Railway builds and deploys. The first build takes a few minutes.
+
+| Service name | `PROJECT_PATH` | `ASSEMBLY_NAME` |
+|---|---|---|
+| `landadoc-identity` | `src/Services/Identity/LandaDoc.Identity.csproj` | `LandaDoc.Identity` |
+| `landadoc-appointment` | `src/Services/Appointment/LandaDoc.Appointment.csproj` | `LandaDoc.Appointment` |
+| `landadoc-availability` | `src/Services/Availability/LandaDoc.Availability.csproj` | `LandaDoc.Availability` |
+| `landadoc-payment` | `src/Services/Payment/LandaDoc.Payment.csproj` | `LandaDoc.Payment` |
+| `landadoc-notification` | `src/Services/Notification/LandaDoc.Notification.csproj` | `LandaDoc.Notification` |
+| `landadoc-admin` | `src/Services/Admin/LandaDoc.Admin.csproj` | `LandaDoc.Admin` |
+| `landadoc-search` | `src/Services/Search/LandaDoc.Search.csproj` | `LandaDoc.Search` |
+| `landadoc-document` | `src/Services/Document/LandaDoc.Document.csproj` | `LandaDoc.Document` |
+| `landadoc-review` | `src/Services/Review/LandaDoc.Review.csproj` | `LandaDoc.Review` |
+
+Railway passes a service's variables to `docker build`, which is how `PROJECT_PATH` and `ASSEMBLY_NAME` reach the Dockerfile.
+
+**Common block (every service).** Replace the two `PROJECT_PATH` / `ASSEMBLY_NAME` values with the service's own:
+
+```
+PROJECT_PATH="src/Services/Identity/LandaDoc.Identity.csproj"
+ASSEMBLY_NAME="LandaDoc.Identity"
+ASPNETCORE_ENVIRONMENT="Production"
+PORT="8080"
+Database__MigrateOnStartup="true"
+Jwt__Issuer="landadoc"
+Jwt__Secret="${{shared.Jwt__Secret}}"
+ConnectionStrings__Conx="${{shared.ConnectionStrings__Conx}}"
+RabbitMq__Host="${{shared.RabbitMq__Host}}"
+RabbitMq__VirtualHost="${{shared.RabbitMq__VirtualHost}}"
+RabbitMq__Username="${{shared.RabbitMq__Username}}"
+RabbitMq__Password="${{shared.RabbitMq__Password}}"
+RabbitMq__Port="5671"
+RabbitMq__UseSsl="true"
+Cors__AllowedOrigins__0="https://landadoc-patient.vercel.app"
+Cors__AllowedOrigins__1="https://landadoc-doctor.vercel.app"
+Cors__AllowedOrigins__2="https://landadoc-admin.vercel.app"
+```
+
+The `landadoc.fr` website addresses are built into the code ([FrontendOrigins.cs](src/LandaDoc.Shared/Security/FrontendOrigins.cs)). The three `Cors__` lines only add the `vercel.app` addresses.
+
+Calls between services use Railway's private network (`*.railway.internal`), which is faster than the public internet and doesn't count as outgoing traffic. The `${{landadoc-appointment.RAILWAY_PRIVATE_DOMAIN}}` lines below only work if the Appointment service is named exactly `landadoc-appointment`.
+
+**Identity** also needs:
+
+```
+Admin__Email="the first admin's email"
+Admin__Password="at least 8 characters"
+Services__AppointmentBaseUrl="http://${{landadoc-appointment.RAILWAY_PRIVATE_DOMAIN}}:8080"
+```
+
+The first admin is created (or promoted) at startup; the web apps can't create admins. Sign in with this account on the Admin website. Changing the password here later resets that admin's password.
+
+**Availability** and **Search** also need:
+
+```
+ConnectionStrings__Redis="${{Redis.REDIS_URL}}"
+```
+
+**Review** also needs:
+
+```
+Services__AppointmentBaseUrl="http://${{landadoc-appointment.RAILWAY_PRIVATE_DOMAIN}}:8080"
+```
+
+**Document** also needs:
+
+```
+Services__AppointmentBaseUrl="http://${{landadoc-appointment.RAILWAY_PRIVATE_DOMAIN}}:8080"
+S3__ServiceUrl="https://<account-id>.r2.cloudflarestorage.com"
+S3__AccessKey="R2 access key id"
+S3__SecretKey="R2 secret access key"
+S3__BucketName="landadoc-documents"
+```
+
+**Payment** also needs:
+
+```
+Services__AppointmentBaseUrl="http://${{landadoc-appointment.RAILWAY_PRIVATE_DOMAIN}}:8080"
+Frontend__PatientBaseUrl="https://www.landadoc.fr"
+Makuta__Environment="dev"
+Makuta__FeeMode="ADD"
+Makuta__ClientId=""
+Makuta__ClientSecret=""
+Makuta__Extension=""
+Makuta__PrivateKey=""
+Stripe__SecretKey=""
+Stripe__WebhookSecret=""
+```
+
+- `Makuta__Environment`: `dev` is Makuta's test environment (dev-pg.makuta.cash); `prod` takes real money (pg.makuta.cash).
+- `Makuta__FeeMode`: `ADD` means the patient pays the price plus Makuta's fee, and the doctor receives the full price.
+- Makuta credentials: ask support@makuta.cash for access. Makuta sends the `client_id`, `client_secret` and X-Extension. Make an RSA key pair (`openssl genrsa -out makuta.key 2048`, then `openssl rsa -in makuta.key -pubout -out makuta.pub`), send Makuta `makuta.pub`, and paste the contents of `makuta.key` into `Makuta__PrivateKey`.
+- Leave the Stripe and Makuta values empty until you have them. Payments then report that they aren't set up, and everything else works.
+
+**Notification** also needs (leave empty until you have the accounts; until then, emails and SMS, including password-reset codes, aren't sent):
+
+```
+Twilio__AccountSid=""
+Twilio__AuthToken=""
+Twilio__From=""
+SendGrid__ApiKey=""
+SendGrid__From=""
+```
+
+### Order and first start
+
+Create Appointment before Identity, Review, Document and Payment, so that their `${{landadoc-appointment...}}` references resolve. If one of them was created first, redeploy it after Appointment exists (service → **Deployments → ⋮ → Redeploy**).
+
+Each service creates its own tables in Neon on first start (`Database__MigrateOnStartup=true`).
+
+## 4. Addresses on landadoc.fr
+
+For each service:
+
+1. In Railway, open the service → **Settings → Networking → Custom Domain**. Enter its address from the table at the top, e.g. `identity.api.landadoc.fr`, with port **8080**.
+2. Railway shows the DNS records to create: a **CNAME** (target ending in `.up.railway.app`), and sometimes a **TXT** record to prove the domain is yours.
+3. In OVH, open **Domain names → landadoc.fr → DNS zone → Add an entry** and create each record Railway shows. For `identity.api.landadoc.fr`, the subdomain field is `identity.api`. CNAME targets end with a dot in OVH's form.
+4. Back in Railway, wait for the domain to show as verified. Railway issues the HTTPS certificate itself, usually within minutes. OVH DNS changes can take up to an hour.
+
+Then check that `https://identity.api.landadoc.fr/health` and the other eight `/health` addresses each return `{"status":"healthy"}`.
+
+Don't create a record for `api.landadoc.fr` itself, and leave the existing website and mail records (see [CUSTOM-DOMAIN.md](https://github.com/Mapwaba/Appointment-repo/blob/main/CUSTOM-DOMAIN.md)) alone.
+
+## 5. Frontends on Vercel
+
+The three Vercel projects (`landadoc-patient`, `landadoc-doctor`, `landadoc-admin`) stay as they are. Each build points the app at the addresses in [deploy/vercel/appsettings.Production.json](https://github.com/Mapwaba/Appointment-repo/blob/main/deploy/vercel/appsettings.Production.json), so a push to the web repo is enough.
+
+To create them from scratch: **Add New → Project → import `Mapwaba/Appointment-repo`**, once per app:
+
+| Project name | Root Directory |
+|---|---|
+| `landadoc-patient` | `src/Frontend/Patient` |
+| `landadoc-doctor` | `src/Frontend/Doctor` |
+| `landadoc-admin` | `src/Frontend/Admin` |
+
+- Set Framework Preset to **Other** and leave the build settings alone. Each folder's `vercel.json` supplies them.
+- Keep **"Include files outside the root directory"** enabled (it's the default).
+- The `landadoc.fr` website addresses are set up as described in [CUSTOM-DOMAIN.md](https://github.com/Mapwaba/Appointment-repo/blob/main/CUSTOM-DOMAIN.md).
+
+## 6. Webhooks
+
+- Stripe → webhook endpoint `https://payment.api.landadoc.fr/api/payments/webhook/stripe`.
+- Makuta → callback URL `https://payment.api.landadoc.fr/api/payments/webhook/makuta`. Makuta registers this URL at onboarding, not per request, so send it to Makuta.
+
+## 7. Mobile apps
+
+The Android apps call the `*.api.landadoc.fr` addresses. Apps built before the move call the old `onrender.com` addresses and stop working once those services are gone, so give users the new APKs.
+
+## Redeploying
+
+Pushing to `main` on `Mapwaba/Medical-api-repo` rebuilds all 9 services on Railway. Pushing to `Mapwaba/Appointment-repo` rebuilds the 3 web apps on Vercel.
+
+To redeploy one service without a code change: service → **Deployments → ⋮ → Redeploy**.
+
+## Logs and alerts
+
+Each Railway service shows its logs under **Deployments → View logs**, or **Observability** for the whole project. For logs from all services in one place and down alerts, see [MONITORING.md](MONITORING.md).

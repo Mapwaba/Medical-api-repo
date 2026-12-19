@@ -43,7 +43,7 @@ In Development, each service applies its own EF Core migrations on startup.
 
 ## Deploying
 
-- **Render (free-tier demo):** [DEPLOY-RENDER.md](DEPLOY-RENDER.md), using [render.yaml](render.yaml).
+- **Railway + Neon:** [DEPLOY-RAILWAY.md](DEPLOY-RAILWAY.md), using [railway.json](railway.json).
 - **Single VPS with Docker Compose and Caddy:** [DEPLOY.md](DEPLOY.md).
 
 Coding conventions for the services are in [CONVENTIONS.md](CONVENTIONS.md).

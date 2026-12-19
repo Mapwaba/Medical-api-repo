@@ -6,7 +6,7 @@ Every backend service writes the same kind of logs, set up in one place: [src/La
 
 | Destination | When | Notes |
 |---|---|---|
-| Console | Always | Render shows a short recent history per service, under the service → **Logs**. |
+| Console | Always | Railway shows each service's logs under the service → **Deployments → View logs**, and all services together under **Observability**. |
 | Better Stack | When `BetterStack__SourceToken` is set | All 9 services in one searchable place. Set up below. |
 | Seq | When `Seq__Url` is set | For local development, e.g. `Seq__Url=http://localhost:5341`. |
 
@@ -33,43 +33,45 @@ Every line carries a `Service` field (`Identity`, `Payment`, …), so you can re
 1. Create an account at [betterstack.com](https://betterstack.com), then go to **Telemetry → Sources → Connect source**.
 2. Name it `LandaDoc`, and pick **.NET** as the platform. Create the source.
 3. On the source's page, note the **Source token** and the **Ingesting host** (something like `s1234567.eu-nbg-2.betterstackdata.com`).
-4. In Render, open **Environment Groups → landadoc-shared** and add:
+4. In Railway, open **Project Settings → Shared Variables** and add:
 
    | Key | Value |
    |---|---|
    | `BetterStack__SourceToken` | the source token |
    | `BetterStack__Endpoint` | the ingesting host (with or without `https://`) |
 
-5. Redeploy every service (open each one → **Manual Deploy → Deploy latest commit**).
+5. In each of the 9 services, open **Variables → Raw Editor** and add these two lines. Railway redeploys the service when you save.
+
+   ```
+   BetterStack__SourceToken="${{shared.BetterStack__SourceToken}}"
+   BetterStack__Endpoint="${{shared.BetterStack__Endpoint}}"
+   ```
+
 6. In Better Stack, open the source's **Live tail**. Within a minute you should see each service's start-up lines, like `Now listening on…` with `Service` set to each service's name.
 
-Without these two keys nothing is sent and nothing breaks; logs simply stay in Render's console.
+Without these two keys nothing is sent and nothing breaks; logs simply stay in Railway's console.
 
 **Free plan limits:** Better Stack's free plan keeps logs for a short time (a few days) and caps the monthly volume. Check the current limits on their pricing page. If you need weeks of history for support, upgrade or choose a log service with longer free retention. Only `LandaDocLogging.cs` would need to change.
 
 ## Uptime alerts
 
-Render's free services sleep after 15 minutes idle and occasionally fail to wake up. An uptime monitor catches that before patients do.
+A service can crash, fail to start after a deploy, or lose its database or RabbitMQ connection. An uptime monitor catches that before patients do.
 
 1. In Better Stack, go to **Uptime → Monitors → Create monitor**.
 2. Choose **URL becomes unavailable** and enter the first address below. Pick how you want to be alerted (email, SMS, app).
 3. Repeat for each service:
 
    ```
-   https://landadoc-identity.onrender.com/health
-   https://landadoc-appointment.onrender.com/health
-   https://landadoc-availability.onrender.com/health
-   https://landadoc-payment.onrender.com/health
-   https://landadoc-notification.onrender.com/health
-   https://landadoc-admin.onrender.com/health
-   https://landadoc-search.onrender.com/health
-   https://landadoc-document.onrender.com/health
-   https://landadoc-review.onrender.com/health
+   https://identity.api.landadoc.fr/health
+   https://appointment.api.landadoc.fr/health
+   https://availability.api.landadoc.fr/health
+   https://payment.api.landadoc.fr/health
+   https://notification.api.landadoc.fr/health
+   https://admin.api.landadoc.fr/health
+   https://search.api.landadoc.fr/health
+   https://document.api.landadoc.fr/health
+   https://review.api.landadoc.fr/health
    ```
-
-   Use your actual service addresses if Render gave any of them a suffix.
-
-A check every few minutes also keeps the services from sleeping. On Render's free plan, that uses up the shared 750 instance hours a month faster, so check interval and plan together.
 
 ## Finding things
 
