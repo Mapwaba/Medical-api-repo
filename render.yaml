@@ -54,6 +54,12 @@ services:
         value: src/Services/Identity/LandaDoc.Identity.csproj
       - key: ASSEMBLY_NAME
         value: LandaDoc.Identity
+      # The first admin: created (or promoted) at startup. The web apps can't create admins.
+      # Password at least 8 characters; changing it here resets that admin's password.
+      - key: Admin__Email
+        sync: false
+      - key: Admin__Password
+        sync: false
       # The Patients page asks Appointment which patients a doctor has seen.
       # Free services can't receive private-network traffic, so this uses the public URL.
       - key: Services__AppointmentBaseUrl
