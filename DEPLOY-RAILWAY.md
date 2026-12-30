@@ -1,9 +1,9 @@
-# Deploying LandaDoc to Railway + Neon + Vercel
+# Deploying LandaDoc to Railway + Vercel
 
 | Piece | Where it runs |
 |---|---|
 | 9 backend services | Railway, one service each, all built from `docker/Dockerfile.service` (settings in [railway.json](railway.json)) |
-| Postgres (shared by the 8 services that have a database) | Neon (neon.tech), AWS Frankfurt |
+| Postgres (shared by the 8 services that have a database) | Railway Postgres, in the same Railway project |
 | Redis (Availability and Search) | Railway Redis, in the same Railway project |
 | RabbitMQ | CloudAMQP free plan |
 | Document file storage | Cloudflare R2, or any S3-compatible bucket |
@@ -27,17 +27,16 @@ The web apps ([deploy/vercel/appsettings.Production.json](https://github.com/Map
 
 ## Cost
 
-Railway charges for the memory and CPU each service actually uses, about $10 per GB of memory and $20 per vCPU each month. The Hobby plan's $5 fee counts toward that use. Expect roughly $30–50 a month for the 9 services and Redis at low traffic. Neon, CloudAMQP, R2 and Vercel stay free at LandaDoc's current size. Check each provider's pricing page for current figures.
+Railway charges for the memory and CPU each service actually uses, about $10 per GB of memory and $20 per vCPU each month. The Hobby plan's $5 fee counts toward that use. Postgres is billed the same way, plus the disk its data uses. Expect roughly $30–50 a month for the 9 services, Postgres and Redis at low traffic. CloudAMQP, R2 and Vercel stay free at LandaDoc's current size. Check each provider's pricing page for current figures.
 
 ## 1. Accounts outside Railway and Vercel
 
-1. **Neon:** a project in region **AWS Europe Central 1 (Frankfurt)**. Under **Connect**, turn on **Connection pooling** and copy the address (its host contains `-pooler`). Remove `&channel_binding=require` from the end, because Npgsql doesn't accept it. Keep `?sslmode=require`. The services create their tables themselves on first start.
-2. **CloudAMQP:** a free instance in AWS `eu-central-1`. From its details page, note the **host**, **user**, **password** and **vhost**. On CloudAMQP the vhost usually has the same value as the user.
-3. **Cloudflare R2:**
+1. **CloudAMQP:** a free instance in AWS `eu-central-1`. From its details page, note the **host**, **user**, **password** and **vhost**. On CloudAMQP the vhost usually has the same value as the user.
+2. **Cloudflare R2:**
    1. Create a bucket named `landadoc-documents`.
    2. Create an R2 API token with Object Read & Write permission on that bucket. Note the **Access Key ID** and **Secret Access Key**.
    3. Note the S3 endpoint: `https://<account-id>.r2.cloudflarestorage.com`.
-4. **A JWT secret:** a long random value that all 9 services share. In PowerShell:
+3. **A JWT secret:** a long random value that all 9 services share. In PowerShell:
 
    ```powershell
    [Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }) -as [byte[]])
@@ -52,14 +51,14 @@ Railway charges for the memory and CPU each service actually uses, about $10 per
 
    | Key | Value |
    |---|---|
-   | `ConnectionStrings__Conx` | the Neon address from step 1.1 |
-   | `Jwt__Secret` | the value from step 1.4 |
+   | `Jwt__Secret` | the value from step 1.3 |
    | `RabbitMq__Host` | CloudAMQP host, e.g. `rat.rmq2.cloudamqp.com` |
    | `RabbitMq__VirtualHost` | CloudAMQP vhost |
    | `RabbitMq__Username` | CloudAMQP user |
    | `RabbitMq__Password` | CloudAMQP password |
 
-5. Add Redis: in the project, click **Create → Database → Redis**. Keep the name `Redis`.
+5. Add Postgres: in the project, click **Create → Database → PostgreSQL**. Keep the name `Postgres`, and set its **Region** to **EU West (Amsterdam)**, like the services. The services reach it on Railway's private network through `${{Postgres.DATABASE_URL}}` (see the common block in section 3), and create their tables themselves on first start.
+6. Add Redis: in the project, click **Create → Database → Redis**. Keep the name `Redis`.
 
 ## 3. The 9 services
 
@@ -68,7 +67,7 @@ Repeat these steps for each service in the table below.
 1. In the project, click **Create → GitHub Repo → `Mapwaba/Medical-api-repo`**.
 2. Open the new service. Under **Settings**:
    - **Service name:** the name from the table, e.g. `landadoc-identity`.
-   - **Region** (under Deploy): **EU West (Amsterdam)**, close to Neon in Frankfurt.
+   - **Region** (under Deploy): **EU West (Amsterdam)**, the same region as Postgres and Redis.
    - Leave **Root Directory** empty. Railway reads [railway.json](railway.json), which builds `docker/Dockerfile.service` and checks `/health` before switching to a new version.
 3. Open **Variables → Raw Editor**. Paste the common block below, then add the service's own lines from its section further down. Click **Update Variables**.
 4. Railway builds and deploys. The first build takes a few minutes.
@@ -97,7 +96,7 @@ PORT="8080"
 Database__MigrateOnStartup="true"
 Jwt__Issuer="landadoc"
 Jwt__Secret="${{shared.Jwt__Secret}}"
-ConnectionStrings__Conx="${{shared.ConnectionStrings__Conx}}"
+ConnectionStrings__Conx="${{Postgres.DATABASE_URL}}"
 RabbitMq__Host="${{shared.RabbitMq__Host}}"
 RabbitMq__VirtualHost="${{shared.RabbitMq__VirtualHost}}"
 RabbitMq__Username="${{shared.RabbitMq__Username}}"
@@ -110,6 +109,8 @@ Cors__AllowedOrigins__2="https://landadoc-admin.vercel.app"
 ```
 
 The `landadoc.fr` website addresses are built into the code ([FrontendOrigins.cs](src/LandaDoc.Shared/Security/FrontendOrigins.cs)). The three `Cors__` lines only add the `vercel.app` addresses.
+
+`${{Postgres.DATABASE_URL}}` is the database's private address (`postgresql://…@postgres.railway.internal:5432/railway`); the services convert that form themselves. It only works if the database service is named exactly `Postgres`. Don't use `DATABASE_PUBLIC_URL`: it goes out over the internet and is billed as outgoing traffic.
 
 Calls between services use Railway's private network (`*.railway.internal`), which is faster than the public internet and doesn't count as outgoing traffic. The `${{landadoc-appointment.RAILWAY_PRIVATE_DOMAIN}}` lines below only work if the Appointment service is named exactly `landadoc-appointment`.
 
@@ -181,7 +182,7 @@ SendGrid__From=""
 
 Create Appointment before Identity, Review, Document and Payment, so that their `${{landadoc-appointment...}}` references resolve. If one of them was created first, redeploy it after Appointment exists (service → **Deployments → ⋮ → Redeploy**).
 
-Each service creates its own tables in Neon on first start (`Database__MigrateOnStartup=true`).
+Each service creates its own tables in Postgres on first start (`Database__MigrateOnStartup=true`).
 
 ## 4. Public addresses
 

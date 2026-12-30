@@ -1,6 +1,6 @@
 namespace LandaDoc.Shared.Data;
 
-// Managed Postgres hosts (Render, Heroku, Neon...) hand out a URL of the form
+// Managed Postgres hosts (Railway, Render, Heroku...) hand out a URL of the form
 // postgresql://user:pass@host[:port]/db, but Npgsql only understands the
 // "Host=...;Username=..." keyword format. Accept both so the same service can
 // run against local docker and a hosted database with no code change.
