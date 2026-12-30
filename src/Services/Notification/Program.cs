@@ -19,6 +19,7 @@ builder.Services.AddDbContext<NotificationDbContext>(o =>
     o.UseNpgsql(PostgresConnectionString.Normalize(builder.Configuration.GetConnectionString("Conx"))));
 
 builder.Services.AddScoped<IEmailService, EmailService>();
+builder.Services.AddHttpClient("FormSubmit", c => c.Timeout = TimeSpan.FromSeconds(30));   // DEMO-ONLY-FORMSUBMIT: remove with FormSubmit (see EmailService)
 builder.Services.AddScoped<ISmsService, SmsService>();
 builder.Services.AddScoped<INotificationQueryService, NotificationQueryService>();
 builder.Services.AddScoped<INotificationPublisher, NotificationPublisher>();
