@@ -468,3 +468,7 @@ FodyWeavers.xsd
 
 # .NET SDK installed by deploy/vercel/build.sh
 .dotnet/
+
+# Documentation stays on the developer's machine; only READMEs are published
+*.md
+!README.md
