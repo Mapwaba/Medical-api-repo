@@ -117,7 +117,10 @@ namespace LandaDoc.Appointment.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("DoctorId", "SlotStart");
+                    b.HasIndex("DoctorId", "SlotStart")
+                        .IsUnique()
+                        .HasDatabaseName("ux_appointments_active_slot")
+                        .HasFilter("status <> 'Cancelled'");
 
                     b.ToTable("appointments", (string)null);
                 });

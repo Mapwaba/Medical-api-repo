@@ -15,7 +15,8 @@ builder.Services.AddDbContext<ReviewDbContext>(o =>
     o.UseNpgsql(PostgresConnectionString.Normalize(builder.Configuration.GetConnectionString("Conx"))));
 
 builder.Services.AddHttpClient<IAppointmentServiceClient, AppointmentServiceClient>(c =>
-    c.BaseAddress = new Uri(builder.Configuration["Services:AppointmentBaseUrl"] ?? "http://localhost:5001"));
+    c.BaseAddress = new Uri(builder.Configuration["Services:AppointmentBaseUrl"] ?? "http://localhost:5001"))
+    .AddServiceCallResilience(TimeSpan.FromSeconds(70));   // retries passing failures, 70s in all
 
 builder.Services.AddScoped<IReviewService, ReviewService>();
 

@@ -54,11 +54,9 @@ builder.Services.AddAuthorization();
 
 // Document access checks ask the Appointment service whether a doctor has seen the patient
 builder.Services.AddHttpClient<IAppointmentAccessClient, AppointmentAccessClient>(c =>
-{
-    c.BaseAddress = new Uri(builder.Configuration["Services:AppointmentBaseUrl"] ?? "http://localhost:5001");
-    // Render's free services can take ~60s to wake; fail with 503 rather than hang the request forever
-    c.Timeout = TimeSpan.FromSeconds(70);
-});
+    c.BaseAddress = new Uri(builder.Configuration["Services:AppointmentBaseUrl"] ?? "http://localhost:5001"))
+    // Retries passing failures; a service waking up can take ~60s, so allow 70s in all, then 503
+    .AddServiceCallResilience(TimeSpan.FromSeconds(70));
 
 builder.Services.AddMassTransit(x =>
 {

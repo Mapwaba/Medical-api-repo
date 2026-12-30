@@ -32,10 +32,8 @@ builder.Services.AddScoped<CancellationRefunds>();
 builder.Services.AddScoped<ReportQueries>();
 // Payment links read the appointment (doctor, place, time) from Appointment when they're made
 builder.Services.AddHttpClient<IAppointmentLookup, AppointmentLookup>(c =>
-{
-    c.BaseAddress = new Uri(builder.Configuration["Services:AppointmentBaseUrl"] ?? "http://localhost:5001");
-    c.Timeout = TimeSpan.FromSeconds(40);   // Render's free plan may be waking Appointment up
-});
+    c.BaseAddress = new Uri(builder.Configuration["Services:AppointmentBaseUrl"] ?? "http://localhost:5001"))
+    .AddServiceCallResilience(TimeSpan.FromSeconds(40));   // retries included; Appointment may be waking up
 builder.Services.AddHostedService<MobileMoneyReconciliationService>();
 
 var jwtSecret = builder.Configuration.GetJwtSecret();

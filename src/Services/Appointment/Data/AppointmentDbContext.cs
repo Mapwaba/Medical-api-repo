@@ -8,6 +8,13 @@ public class AppointmentDbContext(DbContextOptions<AppointmentDbContext> options
     public DbSet<Models.Appointment> Appointments => Set<Models.Appointment>();
     public DbSet<Models.BookingAuthorization> BookingAuthorizations => Set<Models.BookingAuthorization>();
 
+    public const string ActiveSlotIndex = "ux_appointments_active_slot";
+
+    // The save failed because another active booking already holds this doctor's slot
+    public static bool IsSlotTaken(DbUpdateException ex) =>
+        ex.InnerException is Npgsql.PostgresException { SqlState: Npgsql.PostgresErrorCodes.UniqueViolation } pg
+        && pg.ConstraintName == ActiveSlotIndex;
+
     protected override void OnModelCreating(ModelBuilder mb)
     {
         // ── Appointment ──────────────────────────────────────────────────
@@ -39,8 +46,15 @@ public class AppointmentDbContext(DbContextOptions<AppointmentDbContext> options
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
 
-            // fast lookup for the conflict check on create/reschedule
-            e.HasIndex(x => new { x.DoctorId, x.SlotStart });
+            // One active booking per doctor and slot, enforced by PostgreSQL: the conflict check in
+            // AppointmentService gives the usual answer, and this catches two requests for the same
+            // slot that both pass the check at the same moment. Cancelled bookings (including
+            // expired unpaid ones) don't count, so their slot can be booked again. Also serves as
+            // the lookup index for that check.
+            e.HasIndex(x => new { x.DoctorId, x.SlotStart })
+                .HasDatabaseName(ActiveSlotIndex)
+                .IsUnique()
+                .HasFilter("status <> 'Cancelled'");
         });
 
         // ── BookingAuthorization ─────────────────────────────────────────

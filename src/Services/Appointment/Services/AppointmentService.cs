@@ -57,7 +57,15 @@ public class AppointmentService(AppointmentDbContext db, IPublishEndpoint bus, I
             Status = AppointmentStatus.Pending
         };
         db.Appointments.Add(appt);
-        await db.SaveChangesAsync();
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (AppointmentDbContext.IsSlotTaken(ex))
+        {
+            // Booked by someone else between the check above and this save
+            return new CreateAppointmentResult(CreateAppointmentResultStatus.SlotConflict);
+        }
 
         // Publish domain event AFTER the DB commit
         await bus.Publish(new BookingCreatedEvent(
@@ -167,7 +175,15 @@ public class AppointmentService(AppointmentDbContext db, IPublishEndpoint bus, I
         appt.SlotStart = req.SlotStart;
         appt.SlotEnd = req.SlotStart.AddMinutes(30);
         appt.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync();
+        try
+        {
+            await db.SaveChangesAsync();
+        }
+        catch (DbUpdateException ex) when (AppointmentDbContext.IsSlotTaken(ex))
+        {
+            // Booked by someone else between the check above and this save
+            return new RescheduleAppointmentResult(RescheduleAppointmentResultStatus.SlotConflict);
+        }
 
         // Publish domain event AFTER the DB commit
         await bus.Publish(new AppointmentRescheduledEvent(
