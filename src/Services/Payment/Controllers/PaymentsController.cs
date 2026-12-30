@@ -214,12 +214,18 @@ public class PaymentsController(
         if (!PaymentMethods.IsAllowed(request.Provider, country))
             return BadRequest(new { error = "This payment method isn't available in your country" });
 
+        // Cash at the clinic: only the deposit is paid online, by mobile money or card
+        if (request.CashAtClinic && request.Provider is not (PaymentProvider.Makuta or PaymentProvider.MakutaCard))
+            return BadRequest(new { error = "The deposit for cash at the clinic is paid by mobile money or card", code = "cash_needs_deposit" });
+        if (request.CashAtClinic && !await CashAtClinic.AcceptedByAsync(db, payment.DoctorId))
+            return BadRequest(new { error = "This doctor doesn't take cash at the clinic", code = "cash_not_accepted" });
+
         return request.Provider switch
         {
             PaymentProvider.Stripe => await InitiateStripeAsync(payment),
-            PaymentProvider.Makuta => await checkout.MobileMoneyAsync(payment, request.PhoneNumber, request.Operator, request.PatientFullName),
+            PaymentProvider.Makuta => await checkout.MobileMoneyAsync(payment, request.PhoneNumber, request.Operator, request.PatientFullName, request.CashAtClinic),
             PaymentProvider.MakutaCard => User.FindFirstValue(ClaimTypes.Email) is { Length: > 0 } email
-                ? await checkout.CardAsync(payment, request.PhoneNumber, request.PatientFullName, country, email)
+                ? await checkout.CardAsync(payment, request.PhoneNumber, request.PatientFullName, country, email, request.CashAtClinic)
                 : BadRequest(new { error = "Your account needs an email address to pay by card", code = "email_missing" }),
             PaymentProvider.Insurance => await InitiateInsuranceAsync(payment, request),
             _ => BadRequest()
@@ -313,10 +319,11 @@ public class PaymentsController(
         if (payment is null) return NotFound();
 
         var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        if (payment.PatientId != callerId && payment.DoctorId != callerId && !await BookedByAsync(payment.AppointmentId, callerId))
+        var patientSide = payment.PatientId == callerId || await BookedByAsync(payment.AppointmentId, callerId);
+        if (!patientSide && payment.DoctorId != callerId)
             return Forbid();
 
-        return Ok(MapToDto(payment));
+        return Ok(await WithCashAsync(payment, patientSide));
     }
 
     // Every payment for the calling doctor's appointments, newest first (Doctor app's Payments page);
@@ -330,7 +337,14 @@ public class PaymentsController(
             .Where(p => p.DoctorId == callerId)
             .OrderByDescending(p => p.CreatedAt)
             .ToListAsync();
-        return Ok(payments.Select(MapToDto));
+        // Cash at the clinic: when the cash was recorded as received
+        var collected = await db.CashCollections
+            .Where(c => c.DoctorId == callerId)
+            .ToDictionaryAsync(c => c.AppointmentId, c => c.CollectedAt);
+        return Ok(payments.Select(p => MapToDto(p) with
+        {
+            CashCollectedAt = p.CashDue > 0 && collected.TryGetValue(p.AppointmentId, out var at) ? at : null,
+        }));
     }
 
     [HttpGet("by-appointment/{appointmentId:guid}")]
@@ -343,11 +357,26 @@ public class PaymentsController(
             .FirstOrDefaultAsync();
         if (payment is null) return NotFound();
 
+        // The doctor's assistant sees it too: at the desk they collect the cash left to pay
         var callerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
-        if (payment.PatientId != callerId && payment.DoctorId != callerId && !await BookedByAsync(appointmentId, callerId))
+        var patientSide = payment.PatientId == callerId || await BookedByAsync(appointmentId, callerId);
+        if (!patientSide && payment.DoctorId != DoctorAssistants.DoctorIdOf(User))
             return Forbid();
 
-        return Ok(MapToDto(payment));
+        return Ok(await WithCashAsync(payment, patientSide));
+    }
+
+    // Cash at the clinic: when the cash was recorded, and the patient's code (to the patient side only:
+    // the doctor must get it from the patient)
+    private async Task<PaymentDto> WithCashAsync(Models.Payment payment, bool patientSide)
+    {
+        var dto = MapToDto(payment);
+        if (payment.CashDue is not > 0) return dto;
+        var collectedAt = await db.CashCollections
+            .Where(c => c.AppointmentId == payment.AppointmentId)
+            .Select(c => (DateTime?)c.CollectedAt)
+            .FirstOrDefaultAsync();
+        return dto with { CashCode = patientSide ? payment.CashCode : null, CashCollectedAt = collectedAt };
     }
 
     // Whether the caller booked this appointment for a family member (recorded on the row opened
@@ -357,5 +386,5 @@ public class PaymentsController(
 
     private static PaymentDto MapToDto(Models.Payment p) => new(
         p.Id, p.AppointmentId, p.DoctorId, p.PatientId,
-        p.GrossAmount, p.PlatformFee, p.NetAmount, p.Status, p.Provider, p.ProviderRef, p.CreatedAt);
+        p.GrossAmount, p.PlatformFee, p.NetAmount, p.Status, p.Provider, p.ProviderRef, p.CreatedAt, CashDue: p.CashDue);
 }

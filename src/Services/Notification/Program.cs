@@ -89,6 +89,10 @@ builder.Services.AddMassTransit(x =>
         .Endpoint(e => e.Name = "notification-booking-expired");
     x.AddConsumer<AppointmentCompletedConsumer>()
         .Endpoint(e => e.Name = "notification-appointment-completed");
+    x.AddConsumer<AppointmentNoShowConsumer>()
+        .Endpoint(e => e.Name = "notification-appointment-no-show");
+    x.AddConsumer<CashCollectedConsumer>()
+        .Endpoint(e => e.Name = "notification-cash-collected");
     x.AddConsumer<AppointmentRescheduledConsumer>()
         .Endpoint(e => e.Name = "notification-appointment-rescheduled");
     x.AddConsumer<AppointmentCancelledConsumer>()

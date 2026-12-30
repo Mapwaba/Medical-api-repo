@@ -100,6 +100,27 @@ public class AppointmentsController(IAppointmentService appointments, ILogger<Ap
         };
     }
 
+    // The patient didn't come (doctor, or their assistant at the desk)
+    [HttpPatch("{id:guid}/no-show")]
+    [Authorize(Roles = DoctorAssistants.DoctorAndAssistant)]
+    public async Task<IActionResult> NoShow(Guid id)
+    {
+        var doctorId = DoctorAssistants.DoctorIdOf(User);
+        var clinics = User.IsInRole(DoctorAssistants.Role) ? DoctorAssistants.ClinicIdsOf(User) : null;
+        var result = await appointments.MarkNoShowAsync(id, doctorId, clinics);
+        if (result.Status == NoShowResultStatus.Success)
+            log.LogInformation("Appointment {AppointmentId} marked as no-show by {UserId}", id, User.FindFirstValue(ClaimTypes.NameIdentifier));
+        return result.Status switch
+        {
+            NoShowResultStatus.NotFound => NotFound(),
+            NoShowResultStatus.Forbidden => Forbid(),
+            NoShowResultStatus.InvalidStatus => Conflict(new { error = "Only a confirmed appointment can be marked as missed", code = "not_confirmed" }),
+            NoShowResultStatus.TooEarly => Conflict(new { error = "The appointment hasn't started yet", code = "too_early" }),
+            NoShowResultStatus.Success => Ok(MapToDto(result.Appointment!)),
+            _ => Problem()
+        };
+    }
+
     [HttpPatch("{id:guid}/reschedule")]
     [Authorize(Roles = "Patient")]
     public async Task<IActionResult> Reschedule(Guid id, [FromBody] RescheduleRequest req)

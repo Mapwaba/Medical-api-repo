@@ -2,7 +2,9 @@ namespace LandaDoc.Shared.Models;
 
 // Assistant: works for one doctor (their appointments, schedule and payments) — see DoctorAssistants
 public enum UserRole { Patient, Doctor, Admin, Assistant }
-public enum AppointmentStatus { Pending, Confirmed, Completed, Cancelled, Rescheduled }
+// NoShow: the patient didn't come; the doctor (or assistant) marked it after the start time.
+// Whatever was paid stays with the doctor (no refund), like a cancellation under 24 hours.
+public enum AppointmentStatus { Pending, Confirmed, Completed, Cancelled, Rescheduled, NoShow }
 public enum PaymentStatus { Pending, Completed, Refunded, Failed }
 // Stripe: card, payers living outside the DRC. Makuta: mobile money. MakutaCard: Visa card through
 // Makuta's card page, payers living in the DRC (see PaymentMethods).

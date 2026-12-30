@@ -69,6 +69,10 @@ public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, Ca
             // A Visa card paid on Makuta's card page counts as card, not mobile money
             Provider = attempt is { IsCard: true } ? PaymentProvider.MakutaCard : PaymentProvider.Makuta,
             ProviderRef = providerRef,
+            // Cash at the clinic: the deposit is paid, the rest is owed to the doctor in cash
+            CashDue = succeeded ? attempt?.CashDue : null,
+            // ...and the code the patient gives the doctor with the cash
+            CashCode = succeeded && attempt?.CashDue > 0 ? CashAtClinic.NewCode() : null,
         };
         db.Payments.Add(row);
         if (attempt is not null)
@@ -97,7 +101,8 @@ public class MobileMoneySettlement(PaymentDbContext db, IPublishEndpoint bus, Ca
         if (succeeded)
         {
             await bus.Publish(new PaymentCompletedEvent(
-                payment.AppointmentId, payment.DoctorId, payment.PatientId, DateTime.UtcNow), ct);
+                payment.AppointmentId, payment.DoctorId, payment.PatientId, DateTime.UtcNow,
+                row.Provider, row.CashDue, row.CashCode), ct);
             log.LogInformation("Mobile money payment succeeded for appointment {AppointmentId}: {Amount} (Makuta {ProviderRef}, from {Source})",
                 payment.AppointmentId, gross, providerRef, source);
         }

@@ -22,7 +22,12 @@ public class MobileMoneyAttempt
     public string? PayerName { get; set; }
     // Card through Makuta only: the email Makuta was given (needed again to refund the card)
     public string? PayerEmail { get; set; }
-    public decimal Amount { get; set; }          // the doctor's price, which the doctor receives in full
+    // The doctor's price, which the doctor receives in full; with cash at the clinic, the deposit
+    // (the part paid online, which the doctor receives in full)
+    public decimal Amount { get; set; }
+    // Cash at the clinic: what the patient pays the doctor in cash on the day (price - deposit).
+    // Null for a payment of the whole price.
+    public decimal? CashDue { get; set; }
     // LandaDoc's 1% added on top of the price (MobileMoneyFees); Makuta was asked for Amount +
     // LandaDocFee. Null for prompts sent before fees were added on top.
     public decimal? LandaDocFee { get; set; }

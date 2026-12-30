@@ -9,5 +9,9 @@ public record PaymentCompletedEvent(
     Guid DoctorId,
     Guid PatientId,
     DateTime OccurredAt,
-    PaymentProvider? Provider = null
+    PaymentProvider? Provider = null,
+    // Cash at the clinic: what the patient still pays the doctor in cash, and the code they give
+    // the doctor with it (sent to the patient side only, never to the doctor)
+    decimal? CashDue = null,
+    string? CashCode = null
 );

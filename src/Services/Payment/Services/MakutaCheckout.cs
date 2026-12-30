@@ -49,7 +49,17 @@ public class MakutaCheckout(PaymentDbContext db, IConfiguration cfg, IPublishEnd
         return null;
     }
 
-    public async Task<IActionResult> MobileMoneyAsync(Models.Payment payment, string? phone, MobileMoneyOperator? op, string? payerName)
+    // What's paid online: the whole price, or with cash at the clinic only the deposit (the rest,
+    // CashDue, is paid to the doctor in cash). LandaDoc's 1% is always on the whole price.
+    private static (decimal Online, decimal LandaDocFee, decimal? CashDue) Amounts(decimal price, bool cashAtClinic)
+    {
+        var landaDocFee = MobileMoneyFees.LandaDocFee(price);
+        if (!cashAtClinic) return (price, landaDocFee, null);
+        var deposit = MobileMoneyFees.CashDeposit(price);
+        return (deposit, landaDocFee, price - deposit);
+    }
+
+    public async Task<IActionResult> MobileMoneyAsync(Models.Payment payment, string? phone, MobileMoneyOperator? op, string? payerName, bool cashAtClinic = false)
     {
         if (string.IsNullOrWhiteSpace(phone) || op is null || string.IsNullOrWhiteSpace(payerName))
             return new BadRequestObjectResult(new { error = "Phone number, operator, and full name are required for mobile money" });
@@ -64,12 +74,13 @@ public class MakutaCheckout(PaymentDbContext db, IConfiguration cfg, IPublishEnd
         var reference = $"{payment.Id:N}_{Guid.NewGuid():N}";
 
         // Fees come on top of the doctor's price (MobileMoneyFees): Makuta is asked for price +
-        // LandaDoc's 1%, and adds its own fee to that, so the doctor receives the whole price
-        var price = payment.GrossAmount;
-        var landaDocFee = MobileMoneyFees.LandaDocFee(price);
+        // LandaDoc's 1%, and adds its own fee to that, so the doctor receives the whole price.
+        // Cash at the clinic: "price" here is the deposit.
+        var (price, landaDocFee, cashDue) = Amounts(payment.GrossAmount, cashAtClinic);
         var amount = price + landaDocFee;
 
-        var result = await makuta.CollectAsync(reference, amount, phoneNumber, op.Value, "LandaDoc consultation");
+        var result = await makuta.CollectAsync(reference, amount, phoneNumber, op.Value,
+            cashDue is null ? "LandaDoc consultation" : "LandaDoc consultation deposit");
         if (!result.Success)
         {
             log.LogWarning("Makuta refused to start a payment for appointment {AppointmentId}: {Message}",
@@ -87,6 +98,7 @@ public class MakutaCheckout(PaymentDbContext db, IConfiguration cfg, IPublishEnd
             PhoneNumber = phoneNumber,
             PayerName = payerName.Trim(),
             Amount = price,
+            CashDue = cashDue,
             LandaDocFee = landaDocFee,
             FeeMode = result.Fees?.FeeMode,
             Fee = result.Fees?.TotalFee,
@@ -96,8 +108,8 @@ public class MakutaCheckout(PaymentDbContext db, IConfiguration cfg, IPublishEnd
         await db.SaveChangesAsync();
 
         await HoldBookingWhilePayingAsync(payment);
-        log.LogInformation("Mobile money prompt sent for appointment {AppointmentId}: price {Price} + LandaDoc {LandaDocFee} via {Operator} (Makuta {TransactionId}, fee {FeeMode} {Fee}, patient pays {Debited})",
-            payment.AppointmentId, price, landaDocFee, op, result.TransactionId,
+        log.LogInformation("Mobile money prompt sent for appointment {AppointmentId}: price {Price} (cash at the clinic {CashDue}) + LandaDoc {LandaDocFee} via {Operator} (Makuta {TransactionId}, fee {FeeMode} {Fee}, patient pays {Debited})",
+            payment.AppointmentId, price, cashDue, landaDocFee, op, result.TransactionId,
             result.Fees?.FeeMode, result.Fees?.TotalFee, result.Fees?.AmountDebited);
         // LandaDoc must receive price + its fee, Makuta's fee coming on top ("ADD"). The prompt is
         // already on the patient's phone, so this can only be flagged.
@@ -107,20 +119,24 @@ public class MakutaCheckout(PaymentDbContext db, IConfiguration cfg, IPublishEnd
 
         // What the patient approves on the phone: price + LandaDoc's fee + Makuta's fee (Makuta's
         // own figures when it gave them, else the expected 3%)
-        var makutaFee = result.Fees is { IsAdded: true, TotalFee: { } f } ? f : MobileMoneyFees.Estimate(price).MakutaFee;
+        var makutaFee = result.Fees is { IsAdded: true, TotalFee: { } f } ? f : ExpectedMakutaFee(amount);
         var total = result.Fees is { IsAdded: true, AmountDebited: { } debited } ? debited : amount + makutaFee;
         // Some operators confirm on a Makuta page rather than by a prompt on the phone
         return new OkObjectResult(new InitiatePaymentResponse(
             PaymentProvider.Makuta, result.RedirectUrl, "Check your phone to approve the payment.",
-            price, makutaFee, total, landaDocFee));
+            price, makutaFee, total, landaDocFee, cashDue));
     }
+
+    // Makuta's expected fee (3%) on what it's asked to collect, when it didn't give its own figure
+    private static decimal ExpectedMakutaFee(decimal amount) =>
+        Math.Round(amount * MobileMoneyFees.MakutaPercent / 100m, 2, MidpointRounding.AwayFromZero);
 
     // Card (Visa / Mastercard) through Makuta: Makuta answers with the url of its card page, where
     // the payer types the card in; the outcome comes back like mobile money's (callback, or
     // reconciliation). Same fees on top of the price as mobile money. Makuta wants the payer's
     // phone number (not the card's) and email. country: how to read a number typed without its +
     // code (the payer's country; Congolese when unknown).
-    public async Task<IActionResult> CardAsync(Models.Payment payment, string? phone, string? payerName, string? country, string email)
+    public async Task<IActionResult> CardAsync(Models.Payment payment, string? phone, string? payerName, string? country, string email, bool cashAtClinic = false)
     {
         if (string.IsNullOrWhiteSpace(phone) || string.IsNullOrWhiteSpace(payerName))
             return new BadRequestObjectResult(new { error = "Phone number and full name are required to pay by card" });
@@ -131,11 +147,11 @@ public class MakutaCheckout(PaymentDbContext db, IConfiguration cfg, IPublishEnd
             return new BadRequestObjectResult(new { error = "Enter a valid phone number (with its + country code if it isn't Congolese)", code = "phone_invalid" });
 
         var reference = $"{payment.Id:N}_{Guid.NewGuid():N}";
-        var price = payment.GrossAmount;
-        var landaDocFee = MobileMoneyFees.LandaDocFee(price);
+        var (price, landaDocFee, cashDue) = Amounts(payment.GrossAmount, cashAtClinic);
         var amount = price + landaDocFee;
 
-        var result = await makuta.CollectByCardAsync(reference, amount, phoneNumber, email, "LandaDoc consultation");
+        var result = await makuta.CollectByCardAsync(reference, amount, phoneNumber, email,
+            cashDue is null ? "LandaDoc consultation" : "LandaDoc consultation deposit");
         if (!result.Success || string.IsNullOrWhiteSpace(result.RedirectUrl))
         {
             log.LogWarning("Makuta refused to start a card payment for appointment {AppointmentId}: {Message} (card page {Url})",
@@ -154,6 +170,7 @@ public class MakutaCheckout(PaymentDbContext db, IConfiguration cfg, IPublishEnd
             PayerName = payerName.Trim(),
             PayerEmail = email,   // needed again to refund the card
             Amount = price,
+            CashDue = cashDue,
             LandaDocFee = landaDocFee,
             FeeMode = result.Fees?.FeeMode,
             Fee = result.Fees?.TotalFee,
@@ -163,17 +180,17 @@ public class MakutaCheckout(PaymentDbContext db, IConfiguration cfg, IPublishEnd
         await db.SaveChangesAsync();
 
         await HoldBookingWhilePayingAsync(payment);
-        log.LogInformation("Card payment page opened for appointment {AppointmentId}: price {Price} + LandaDoc {LandaDocFee} (Makuta {TransactionId}, fee {FeeMode} {Fee}, patient pays {Debited})",
-            payment.AppointmentId, price, landaDocFee, result.TransactionId, result.Fees?.FeeMode, result.Fees?.TotalFee, result.Fees?.AmountDebited);
+        log.LogInformation("Card payment page opened for appointment {AppointmentId}: price {Price} (cash at the clinic {CashDue}) + LandaDoc {LandaDocFee} (Makuta {TransactionId}, fee {FeeMode} {Fee}, patient pays {Debited})",
+            payment.AppointmentId, price, cashDue, landaDocFee, result.TransactionId, result.Fees?.FeeMode, result.Fees?.TotalFee, result.Fees?.AmountDebited);
         if (result.Fees is { } fees && !fees.FullAmountCredited(amount))
             log.LogWarning("Makuta took its fee out of the amount for card payment of appointment {AppointmentId}: mode {FeeMode}, credited {Credited} of {Amount}",
                 payment.AppointmentId, fees.FeeMode, fees.AmountCredited, amount);
 
-        var makutaFee = result.Fees is { IsAdded: true, TotalFee: { } f } ? f : MobileMoneyFees.Estimate(price).MakutaFee;
+        var makutaFee = result.Fees is { IsAdded: true, TotalFee: { } f } ? f : ExpectedMakutaFee(amount);
         var total = result.Fees is { IsAdded: true, AmountDebited: { } debited } ? debited : amount + makutaFee;
         return new OkObjectResult(new InitiatePaymentResponse(
             PaymentProvider.MakutaCard, result.RedirectUrl, "Complete the card payment on Makuta's page.",
-            price, makutaFee, total, landaDocFee));
+            price, makutaFee, total, landaDocFee, cashDue));
     }
 
     // The payer is confirming on the phone or the card page: Appointment keeps the booking for

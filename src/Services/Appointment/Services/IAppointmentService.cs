@@ -22,6 +22,17 @@ public enum CompleteAppointmentResultStatus
 
 public record CompleteAppointmentResult(CompleteAppointmentResultStatus Status, Models.Appointment? Appointment = null);
 
+public enum NoShowResultStatus
+{
+    Success,
+    NotFound,
+    Forbidden,
+    InvalidStatus,   // not a confirmed (paid) appointment
+    TooEarly         // the start time hasn't come yet
+}
+
+public record NoShowResult(NoShowResultStatus Status, Models.Appointment? Appointment = null);
+
 public enum RescheduleAppointmentResultStatus
 {
     Success,
@@ -54,6 +65,8 @@ public interface IAppointmentService
     Task<List<Models.Appointment>> GetMineAsync(Guid callerId, string role);
     Task<List<Models.Appointment>> GetAllAsync(DateTime? from, DateTime? to);
     Task<CompleteAppointmentResult> CompleteAsync(Guid appointmentId, Guid doctorId);
+    // clinics: the assistant's establishments (null = all, for the doctor)
+    Task<NoShowResult> MarkNoShowAsync(Guid appointmentId, Guid doctorId, IReadOnlyList<Guid>? clinics);
     Task<RescheduleAppointmentResult> RescheduleAsync(Guid appointmentId, Guid patientId, RescheduleRequest req);
     Task<AppointmentStatsDto> GetStatsByDoctorAsync();
 }

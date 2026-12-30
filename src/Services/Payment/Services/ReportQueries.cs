@@ -99,9 +99,16 @@ public class ReportQueries(PaymentDbContext db)
                 .OrderBy(a => a.Outcome == "Success" ? 1 : 0).ThenBy(a => a.CreatedAt)
                 .Last().Operator);
 
+        // Cash at the clinic: when the cash left to pay was recorded as received
+        var cashBookings = rows.Where(p => p.CashDue > 0).Select(p => p.AppointmentId).Distinct().ToList();
+        var collected = cashBookings.Count == 0 ? [] : await db.CashCollections.AsNoTracking()
+            .Where(c => cashBookings.Contains(c.AppointmentId))
+            .ToDictionaryAsync(c => c.AppointmentId, c => c.CollectedAt);
+
         return rows.Select(p => ToDto(p) with
         {
             Operator = p.Provider == PaymentProvider.Makuta && operators.TryGetValue(p.AppointmentId, out var op) ? op : null,
+            CashCollectedAt = p.CashDue > 0 && collected.TryGetValue(p.AppointmentId, out var at) ? at : null,
         }).ToList();
     }
 
@@ -116,7 +123,7 @@ public class ReportQueries(PaymentDbContext db)
 
     private static PaymentDto ToDto(Models.Payment p) => new(
         p.Id, p.AppointmentId, p.DoctorId, p.PatientId,
-        p.GrossAmount, p.PlatformFee, p.NetAmount, p.Status, p.Provider, p.ProviderRef, p.CreatedAt);
+        p.GrossAmount, p.PlatformFee, p.NetAmount, p.Status, p.Provider, p.ProviderRef, p.CreatedAt, CashDue: p.CashDue);
 
     private static InsuranceClaimDto ToDto(Models.InsuranceClaim c) => new(
         c.Id, c.PaymentId, c.AppointmentId, c.DoctorId, c.PatientId,

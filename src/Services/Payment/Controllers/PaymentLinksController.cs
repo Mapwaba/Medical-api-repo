@@ -137,7 +137,8 @@ public class PaymentLinksController(
         var (state, latest) = await StateAsync(link, ct);
         var booking = await db.Payments.FirstAsync(p => p.Id == link.PaymentId, ct);
         return Ok(new PublicPaymentLinkDto(state, link.DoctorId, link.ClinicId, link.PatientName,
-            link.SlotStart, booking.GrossAmount, link.ExpiresAt, latest.Status, latest.CreatedAt));
+            link.SlotStart, booking.GrossAmount, link.ExpiresAt, latest.Status, latest.CreatedAt,
+            await CashAtClinic.AcceptedByAsync(db, link.DoctorId, ct)));
     }
 
     // Someone pays through the link: mobile money (Congolese number) or card (any number + email)
@@ -168,11 +169,14 @@ public class PaymentLinksController(
         }
         else if (request.Provider != PaymentProvider.Makuta)
             return BadRequest(new { error = "Pay by card or mobile money" });
+        // Cash at the clinic: the payer pays only the deposit, the patient brings the rest
+        if (request.CashAtClinic && !await CashAtClinic.AcceptedByAsync(db, payment.DoctorId, ct))
+            return BadRequest(new { error = "This doctor doesn't take cash at the clinic", code = "cash_not_accepted" });
 
         // No account, so no country: a number typed without its + code is read as Congolese
         var result = request.Provider == PaymentProvider.MakutaCard
-            ? await checkout.CardAsync(payment, request.PhoneNumber, request.PayerName, null, email!)
-            : await checkout.MobileMoneyAsync(payment, request.PhoneNumber, request.Operator, request.PayerName);
+            ? await checkout.CardAsync(payment, request.PhoneNumber, request.PayerName, null, email!, request.CashAtClinic)
+            : await checkout.MobileMoneyAsync(payment, request.PhoneNumber, request.Operator, request.PayerName, request.CashAtClinic);
 
         // Only payments Makuta started count towards the cap (a mistyped number doesn't)
         if (result is OkObjectResult)

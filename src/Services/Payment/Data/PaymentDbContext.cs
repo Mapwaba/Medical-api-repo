@@ -15,9 +15,37 @@ public class PaymentDbContext(DbContextOptions<PaymentDbContext> options)
     public DbSet<Models.MobileMoneyAttempt> MobileMoneyAttempts => Set<Models.MobileMoneyAttempt>();
     public DbSet<Models.Refund> Refunds => Set<Models.Refund>();
     public DbSet<Models.PaymentLink> PaymentLinks => Set<Models.PaymentLink>();
+    public DbSet<Models.DoctorCashChoice> DoctorCashChoices => Set<Models.DoctorCashChoice>();
+    public DbSet<Models.CashCollection> CashCollections => Set<Models.CashCollection>();
 
     protected override void OnModelCreating(ModelBuilder mb)
     {
+        // Doctors who switched cash at the clinic off (no row = takes cash)
+        mb.Entity<Models.DoctorCashChoice>(e =>
+        {
+            e.ToTable("doctor_cash_choices");
+            e.HasKey(x => x.DoctorId);
+            e.Property(x => x.DoctorId).HasColumnName("doctor_id");
+            e.Property(x => x.AcceptsCash).HasColumnName("accepts_cash");
+            e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+        });
+
+        // Cash paid at the clinic, recorded by the doctor with the patient's code (one per appointment)
+        mb.Entity<Models.CashCollection>(e =>
+        {
+            e.ToTable("cash_collections");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id");
+            e.Property(x => x.AppointmentId).HasColumnName("appointment_id");
+            e.Property(x => x.DoctorId).HasColumnName("doctor_id");
+            e.Property(x => x.PatientId).HasColumnName("patient_id");
+            e.Property(x => x.Amount).HasColumnName("amount").HasPrecision(10, 2);
+            e.Property(x => x.RecordedByUserId).HasColumnName("recorded_by_user_id");
+            e.Property(x => x.CollectedAt).HasColumnName("collected_at");
+            e.HasIndex(x => x.AppointmentId).IsUnique();
+            e.HasIndex(x => x.DoctorId);
+        });
+
         // Links sent to someone else to pay a booking (one per booking, found by their token)
         mb.Entity<Models.PaymentLink>(e =>
         {
@@ -96,6 +124,7 @@ public class PaymentDbContext(DbContextOptions<PaymentDbContext> options)
             e.Property(x => x.Fee).HasColumnName("fee").HasPrecision(10, 2);
             e.Property(x => x.AmountDebited).HasColumnName("amount_debited").HasPrecision(10, 2);
             e.Property(x => x.AmountCredited).HasColumnName("amount_credited").HasPrecision(10, 2);
+            e.Property(x => x.CashDue).HasColumnName("cash_due").HasPrecision(10, 2);
 
             e.HasIndex(x => x.Reference).IsUnique();
             e.HasIndex(x => x.ResolvedAt);   // the reconciliation job reads the unresolved ones
@@ -118,6 +147,8 @@ public class PaymentDbContext(DbContextOptions<PaymentDbContext> options)
             e.Property(x => x.Provider).HasColumnName("provider")
                 .HasConversion<string>();
             e.Property(x => x.ProviderRef).HasColumnName("provider_ref");
+            e.Property(x => x.CashDue).HasColumnName("cash_due").HasPrecision(10, 2);
+            e.Property(x => x.CashCode).HasColumnName("cash_code").HasMaxLength(12);
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
 
             // lets the consumer/webhook check for an existing row before inserting

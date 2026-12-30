@@ -22,6 +22,24 @@ public static class MobileMoneyFees
         return (landaDoc, makuta, price + landaDoc + makuta);
     }
 
+    // ── Cash at the clinic (decided 2026-12-23) ──────────────────────────────────────────
+    // The patient pays a 40% deposit online (mobile money or card) to confirm the booking and the
+    // rest in cash to the doctor. LandaDoc's 1% is on the whole price, collected with the deposit
+    // (the cash never passes through LandaDoc), and Makuta's fee is on what it collects. The
+    // deposit follows the cancellation rule like a full payment: kept by the doctor when the
+    // patient cancels late or doesn't come.
+    public const decimal CashDepositPercent = 40m;
+
+    public static decimal CashDeposit(decimal price) => Percent(price, CashDepositPercent);
+
+    public static (decimal Deposit, decimal LandaDocFee, decimal MakutaFee, decimal Total, decimal CashDue) EstimateDeposit(decimal price)
+    {
+        var deposit = CashDeposit(price);
+        var landaDoc = LandaDocFee(price);
+        var makuta = Percent(deposit + landaDoc, MakutaPercent);
+        return (deposit, landaDoc, makuta, deposit + landaDoc + makuta, price - deposit);
+    }
+
     private static decimal Percent(decimal amount, decimal percent) =>
         Math.Round(amount * percent / 100m, 2, MidpointRounding.AwayFromZero);
 }

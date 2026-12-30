@@ -20,5 +20,11 @@ public class Payment
     // patient picks a provider later, at Initiate time.
     public PaymentProvider? Provider { get; set; }
     public string? ProviderRef { get; set; }
+    // Cash at the clinic, on the Completed row of the deposit: what the patient still pays the
+    // doctor in cash. Not LandaDoc's money: it's never in the doctor's balance or payouts.
+    public decimal? CashDue { get; set; }
+    // With CashDue: the 6-digit code the patient gives the doctor when paying the cash, so the
+    // doctor can record it as received (CashCollection)
+    public string? CashCode { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

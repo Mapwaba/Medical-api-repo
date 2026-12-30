@@ -23,6 +23,68 @@ namespace LandaDoc.Payment.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("LandaDoc.Payment.Models.CashCollection", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("amount");
+
+                    b.Property<Guid>("AppointmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("appointment_id");
+
+                    b.Property<DateTime>("CollectedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("collected_at");
+
+                    b.Property<Guid>("DoctorId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("doctor_id");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<Guid>("RecordedByUserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recorded_by_user_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AppointmentId")
+                        .IsUnique();
+
+                    b.HasIndex("DoctorId");
+
+                    b.ToTable("cash_collections", (string)null);
+                });
+
+            modelBuilder.Entity("LandaDoc.Payment.Models.DoctorCashChoice", b =>
+                {
+                    b.Property<Guid>("DoctorId")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("doctor_id");
+
+                    b.Property<bool>("AcceptsCash")
+                        .HasColumnType("boolean")
+                        .HasColumnName("accepts_cash");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("DoctorId");
+
+                    b.ToTable("doctor_cash_choices", (string)null);
+                });
+
             modelBuilder.Entity("LandaDoc.Payment.Models.DoctorFee", b =>
                 {
                     b.Property<Guid>("DoctorId")
@@ -313,6 +375,11 @@ namespace LandaDoc.Payment.Migrations
                         .HasColumnType("numeric(10,2)")
                         .HasColumnName("amount_debited");
 
+                    b.Property<decimal?>("CashDue")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("cash_due");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -403,6 +470,16 @@ namespace LandaDoc.Payment.Migrations
                     b.Property<Guid?>("BookedByUserId")
                         .HasColumnType("uuid")
                         .HasColumnName("booked_by_user_id");
+
+                    b.Property<string>("CashCode")
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)")
+                        .HasColumnName("cash_code");
+
+                    b.Property<decimal?>("CashDue")
+                        .HasPrecision(10, 2)
+                        .HasColumnType("numeric(10,2)")
+                        .HasColumnName("cash_due");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")

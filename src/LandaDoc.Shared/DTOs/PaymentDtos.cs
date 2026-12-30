@@ -8,23 +8,44 @@ public record PaymentDto(
     decimal GrossAmount, decimal PlatformFee, decimal NetAmount,
     PaymentStatus Status, PaymentProvider? Provider, string? ProviderRef, DateTime CreatedAt,
     // Mobile money only, on the report lists (patient and admin): the operator the patient paid with
-    MobileMoneyOperator? Operator = null
+    MobileMoneyOperator? Operator = null,
+    // Cash at the clinic: what the patient still pays the doctor in cash (the online payment was
+    // the deposit). Null for a booking paid in full online.
+    decimal? CashDue = null,
+    // Cash at the clinic: the code the patient gives the doctor when paying the cash (only ever
+    // sent to the patient or whoever booked), and when the doctor recorded the cash as received
+    string? CashCode = null,
+    DateTime? CashCollectedAt = null
 );
+
+// ── Cash at the clinic (decided 2026-12-23) ─────────────────────────
+// Whether a doctor takes cash at the clinic (every doctor does until they switch it off), and the
+// share paid online as a deposit
+public record CashOptionDto(bool AcceptsCash, decimal DepositPercent);
+
+// The doctor switches cash at the clinic on or off
+public record SaveCashOptionRequest(bool AcceptsCash);
+
+// The doctor (or assistant) records the cash as received with the patient's code
+public record RecordCashRequest([Required, StringLength(12)] string Code);
 
 // PhoneNumber/Operator/PatientFullName are for PaymentProvider.Makuta (mobile money) only. The
 // payer's name isn't sent to Makuta: it's kept with the prompt so an admin sending a refund by
 // hand knows whom it's for (Payment has no read-model of patient profiles).
 // InsurerId/MemberNumber/MemberName are for PaymentProvider.Insurance only (MemberName is the
 // main member when the patient is covered as a dependant). Optional so older clients still bind.
+// CashAtClinic (Makuta / MakutaCard only): pay only the deposit (MobileMoneyFees.CashDepositPercent)
+// now and the rest in cash to the doctor.
 public record InitiatePaymentRequest(
     PaymentProvider Provider, string? PhoneNumber, MobileMoneyOperator? Operator, string? PatientFullName,
-    Guid? InsurerId = null, string? MemberNumber = null, string? MemberName = null);
+    Guid? InsurerId = null, string? MemberNumber = null, string? MemberName = null, bool CashAtClinic = false);
 
 // Mobile money (MobileMoneyFees): Price is the doctor's consultation fee, which the doctor
 // receives in full; LandaDocFee (1%) and Fee (Makuta's, about 3%) are added on top, and Total is
-// what the patient approves on the phone.
+// what the patient approves on the phone. With cash at the clinic, Price is the deposit and
+// CashDue what's left to pay the doctor in cash.
 public record InitiatePaymentResponse(PaymentProvider Provider, string? CheckoutUrl, string? Message,
-    decimal? Price = null, decimal? Fee = null, decimal? Total = null, decimal? LandaDocFee = null);
+    decimal? Price = null, decimal? Fee = null, decimal? Total = null, decimal? LandaDocFee = null, decimal? CashDue = null);
 
 // ── Payment links: someone else pays (decided 2026-11-27) ───────────
 // The patient (or whoever booked) makes a link for an unpaid booking and sends it to a relative,
@@ -53,7 +74,9 @@ public enum PaymentLinkState
 // so the page can wait for the outcome of a prompt it sent.
 public record PublicPaymentLinkDto(
     PaymentLinkState State, Guid DoctorId, Guid? ClinicId, string? PatientName,
-    DateTime? SlotStart, decimal Price, DateTime ExpiresAt, PaymentStatus LatestStatus, DateTime LatestAt);
+    DateTime? SlotStart, decimal Price, DateTime ExpiresAt, PaymentStatus LatestStatus, DateTime LatestAt,
+    // The doctor takes cash at the clinic: the payer may pay only the deposit
+    bool CashAccepted = false);
 
 // Paying through a link: Makuta (mobile money, Congolese number + operator) or MakutaCard (any
 // valid number, with its + code if it isn't Congolese, and an email, which Makuta needs for cards)
@@ -62,7 +85,9 @@ public record PayByLinkRequest(
     [Required, StringLength(120)] string PayerName,
     [Required, StringLength(30)] string PhoneNumber,
     MobileMoneyOperator? Operator = null,
-    [StringLength(200)] string? Email = null);
+    [StringLength(200)] string? Email = null,
+    // Pay only the deposit; the patient pays the rest in cash at the clinic
+    bool CashAtClinic = false);
 
 // ── Insurance / medical aid partners ────────────────────────────────
 

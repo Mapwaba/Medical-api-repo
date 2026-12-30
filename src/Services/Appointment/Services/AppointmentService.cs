@@ -2,6 +2,7 @@ using LandaDoc.Appointment.Data;
 using LandaDoc.Shared.DTOs;
 using LandaDoc.Shared.Events;
 using LandaDoc.Shared.Models;
+using LandaDoc.Shared.Security;
 using MassTransit;
 using Microsoft.EntityFrameworkCore;
 
@@ -121,6 +122,25 @@ public class AppointmentService(AppointmentDbContext db, IPublishEndpoint bus, I
         ));
 
         return new CompleteAppointmentResult(CompleteAppointmentResultStatus.Success, appt);
+    }
+
+    // The patient didn't come: only a confirmed (paid) appointment, once its start time has passed.
+    // Nothing is refunded: the payment or cash deposit stays with the doctor.
+    public async Task<NoShowResult> MarkNoShowAsync(Guid appointmentId, Guid doctorId, IReadOnlyList<Guid>? clinics)
+    {
+        var appt = await db.Appointments.FirstOrDefaultAsync(a => a.Id == appointmentId);
+        if (appt is null) return new NoShowResult(NoShowResultStatus.NotFound);
+        if (appt.DoctorId != doctorId || !DoctorAssistants.CanSee(clinics, appt.ClinicId))
+            return new NoShowResult(NoShowResultStatus.Forbidden);
+        if (appt.Status != AppointmentStatus.Confirmed) return new NoShowResult(NoShowResultStatus.InvalidStatus);
+        if (!HasStarted(appt.SlotStart)) return new NoShowResult(NoShowResultStatus.TooEarly);
+
+        appt.Status = AppointmentStatus.NoShow;
+        appt.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync();
+
+        await bus.Publish(new AppointmentNoShowEvent(appt.Id, appt.DoctorId, appt.PatientId, appt.SlotStart, DateTime.UtcNow));
+        return new NoShowResult(NoShowResultStatus.Success, appt);
     }
 
     public async Task<RescheduleAppointmentResult> RescheduleAsync(Guid appointmentId, Guid patientId, RescheduleRequest req)
