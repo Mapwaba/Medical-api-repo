@@ -15,8 +15,23 @@ public class AuthService(
     IdentityDbContext db,
     IPasswordHasher hasher,
     ITokenService tokens,
-    IPublishEndpoint bus) : IAuthService
+    IPublishEndpoint bus,
+    IConfiguration? cfg = null) : IAuthService
 {
+    private readonly EmailCodes _emailCodes = new(db, bus);
+
+    // Registering needs the code emailed by POST api/auth/email-code (EmailVerification:Required,
+    // on unless set to false, e.g. while no email provider is set up yet)
+    private bool EmailCodeRequired => cfg?.GetValue("EmailVerification:Required", true) ?? true;
+
+    // Checked last, once everything else about the registration is fine, so a refusal for another
+    // reason (a phone already used, say) leaves the code usable for the corrected form. Returns
+    // false when the code is needed and wrong; verifiedAt is when the address was proven, if it was.
+    private async Task<(bool Ok, DateTime? VerifiedAt)> CheckEmailCodeAsync(string email, string? code)
+    {
+        if (!EmailCodeRequired && string.IsNullOrWhiteSpace(code)) return (true, null);
+        return await _emailCodes.CheckAsync(email, code) ? (true, DateTime.UtcNow) : (false, null);
+    }
     public async Task<AuthResult> LoginAsync(LoginRequest req)
     {
         var email = AccountUniqueness.NormalizeEmail(req.Email);
@@ -59,6 +74,9 @@ public class AuthService(
             db, req.Email, req.Phone, req.FirstName, req.LastName, UserRole.Patient);
         if (conflict is not null) return new AuthResult(conflict.Value);
 
+        var (emailOk, emailVerifiedAt) = await CheckEmailCodeAsync(req.Email, req.EmailCode);
+        if (!emailOk) return new AuthResult(AuthResultStatus.InvalidEmailCode);
+
         Enum.TryParse<Gender>(req.Gender, true, out var gender);
 
         var user = new User
@@ -77,6 +95,7 @@ public class AuthService(
             PostalCode = Clean(req.PostalCode),
             IdNumber = Clean(req.IdNumber),
             AvatarUrl = req.PhotoDataUrl, // the controller checked it's a ProfilePhoto
+            EmailVerifiedAt = emailVerifiedAt,
             IsActive = true,
             IsApproved = true // patients are auto-approved; doctors require admin approval
         };
@@ -108,6 +127,9 @@ public class AuthService(
             db, req.Email, req.Phone, req.FirstName, req.LastName, UserRole.Doctor);
         if (conflict is not null) return new AuthResult(conflict.Value);
 
+        var (emailOk, emailVerifiedAt) = await CheckEmailCodeAsync(req.Email, req.EmailCode);
+        if (!emailOk) return new AuthResult(AuthResultStatus.InvalidEmailCode);
+
         var user = new User
         {
             Email = req.Email.Trim(),
@@ -120,6 +142,7 @@ public class AuthService(
             Province = Clean(req.Province),
             City = Clean(req.City),
             PostalCode = Clean(req.PostalCode),
+            EmailVerifiedAt = emailVerifiedAt,
             IsActive = true,
             IsApproved = false // doctors require admin approval before they can log in
         };

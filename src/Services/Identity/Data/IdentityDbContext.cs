@@ -11,6 +11,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
     public DbSet<FamilyLink>   FamilyLinks   => Set<FamilyLink>();
     public DbSet<Dependent>    Dependents    => Set<Dependent>();
     public DbSet<PasswordResetCode> PasswordResetCodes => Set<PasswordResetCode>();
+    public DbSet<EmailVerificationCode> EmailVerificationCodes => Set<EmailVerificationCode>();
 
     protected override void OnModelCreating(ModelBuilder mb)
     {
@@ -44,6 +45,7 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
             e.Property(x => x.ClinicIds).HasColumnName("clinic_ids").HasDefaultValueSql("'{}'::uuid[]");
             e.Property(x => x.CreatedAt).HasColumnName("created_at");
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+            e.Property(x => x.EmailVerifiedAt).HasColumnName("email_verified_at");
 
             e.HasIndex(x => x.Email).IsUnique();
             e.HasIndex(x => x.DoctorId);
@@ -69,6 +71,21 @@ public class IdentityDbContext(DbContextOptions<IdentityDbContext> options)
 
             e.HasIndex(x => x.TokenHash);  // fast lookup on token hash
             e.HasIndex(x => x.UserId);
+        });
+
+        // ── EmailVerificationCode ────────────────────────────────────────
+        mb.Entity<EmailVerificationCode>(e =>
+        {
+            e.ToTable("email_verification_codes");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasColumnName("id");
+            e.Property(x => x.Email).HasColumnName("email").HasMaxLength(320).IsRequired();
+            e.Property(x => x.CodeHash).HasColumnName("code_hash").IsRequired();
+            e.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+            e.Property(x => x.FailedAttempts).HasColumnName("failed_attempts").HasDefaultValue(0);
+            e.Property(x => x.UsedAt).HasColumnName("used_at");
+            e.Property(x => x.CreatedAt).HasColumnName("created_at");
+            e.HasIndex(x => x.Email);
         });
 
         // ── PasswordResetCode ────────────────────────────────────────────

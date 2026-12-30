@@ -101,6 +101,8 @@ builder.Services.AddMassTransit(x =>
         .Endpoint(e => e.Name = "notification-refund-completed");
     x.AddConsumer<PasswordResetRequestedConsumer>()
         .Endpoint(e => e.Name = "notification-password-reset-requested");
+    x.AddConsumer<EmailVerificationRequestedConsumer>()
+        .Endpoint(e => e.Name = "notification-email-verification-requested");
     x.AddConsumer<DoctorAwaitingApprovalConsumer>()
         .Endpoint(e => e.Name = "notification-doctor-awaiting-approval");
     x.UsingRabbitMq((ctx, cfg) =>

@@ -20,6 +20,7 @@ builder.Services.AddDbContext<IdentityDbContext>(o =>
 builder.Services.AddSingleton<IPasswordHasher, PasswordService>();
 builder.Services.AddSingleton<ITokenService, TokenService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
+builder.Services.AddScoped<EmailCodes>();
 builder.Services.AddScoped<IFamilyService, FamilyService>();
 
 // The Patients page asks the Appointment service which patients a doctor has seen

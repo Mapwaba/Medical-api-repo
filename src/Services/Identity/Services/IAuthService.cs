@@ -20,7 +20,8 @@ public enum AuthResultStatus
     WeakPassword,          // a doctor's password breaks PasswordPolicy (FailedRules says which rules)
     InvalidResetCode,      // forgotten password: wrong, expired, used or too-often-guessed code
     InvalidEmail,          // not an address mail can be sent to (EmailAddresses)
-    InvalidPhone           // not a valid number for its country (PhoneNumbers)
+    InvalidPhone,          // not a valid number for its country (PhoneNumbers)
+    InvalidEmailCode       // registering: the emailed code is missing, wrong, expired or guessed wrong too often
 }
 
 // What became of a "forgotten password" request. The caller always answers the same way, so

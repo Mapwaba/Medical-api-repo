@@ -10,8 +10,32 @@ using Microsoft.AspNetCore.RateLimiting;
 namespace LandaDoc.Identity.Controllers;
 
 [ApiController, Route("api/auth")]
-public class AuthController(IAuthService auth, ILogger<AuthController> log) : ControllerBase
+public class AuthController(IAuthService auth, EmailCodes emailCodes, ILogger<AuthController> log) : ControllerBase
 {
+    // Step 1 of registering (Patient and Doctor websites, patient app): emails a 6-digit code that
+    // POST register / register-doctor then need as EmailCode. 202 when sent; 400 email_invalid;
+    // 409 code "email" when the address already has an account (registering says the same);
+    // 429 code "too_soon" within a minute of the last code, or after 5 in an hour.
+    [HttpPost("email-code")]
+    [EnableRateLimiting("auth")]
+    public async Task<IActionResult> RequestEmailCode([FromBody] EmailCodeRequest req)
+    {
+        if (!ModelState.IsValid) return ValidationProblem(ModelState);
+        var outcome = await emailCodes.RequestAsync(req);
+        log.LogInformation("Registration email code requested from {ClientIp}: {Outcome}", ClientAddress.Of(HttpContext), outcome);
+        return outcome switch
+        {
+            EmailCodeRequestOutcome.CodeSent => Accepted(),
+            EmailCodeRequestOutcome.InvalidEmail => BadContact(AuthResultStatus.InvalidEmail),
+            EmailCodeRequestOutcome.AlreadyRegistered => DuplicateConflict(AuthResultStatus.EmailAlreadyRegistered),
+            _ => StatusCode(429, new { error = "A code was sent a moment ago. Wait a minute and try again.", code = "too_soon" }),
+        };
+    }
+
+    // 400 code "email_code_invalid": the code from POST email-code is missing, wrong or expired
+    private BadRequestObjectResult BadEmailCode() =>
+        BadRequest(new { error = "The email code is wrong or has expired", code = "email_code_invalid" });
+
     [HttpPost("register")]
     [EnableRateLimiting("auth")]
     public async Task<IActionResult> Register([FromBody] RegisterPatientRequest req)
@@ -29,6 +53,7 @@ public class AuthController(IAuthService auth, ILogger<AuthController> log) : Co
             AuthResultStatus.EmailAlreadyRegistered or AuthResultStatus.PhoneAlreadyRegistered
                 or AuthResultStatus.NameAlreadyRegistered => DuplicateConflict(result.Status),
             AuthResultStatus.InvalidEmail or AuthResultStatus.InvalidPhone => BadContact(result.Status),
+            AuthResultStatus.InvalidEmailCode => BadEmailCode(),
             AuthResultStatus.Success => StatusCode(201, result.Response),
             _ => Problem()
         };
@@ -51,6 +76,7 @@ public class AuthController(IAuthService auth, ILogger<AuthController> log) : Co
                 or AuthResultStatus.NameAlreadyRegistered => DuplicateConflict(result.Status),
             AuthResultStatus.InvalidEmail or AuthResultStatus.InvalidPhone => BadContact(result.Status),
             AuthResultStatus.WeakPassword => WeakPassword(result),
+            AuthResultStatus.InvalidEmailCode => BadEmailCode(),
             AuthResultStatus.Success => StatusCode(201, result.Response),
             _ => Problem()
         };

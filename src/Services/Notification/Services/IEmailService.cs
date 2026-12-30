@@ -2,5 +2,6 @@ namespace LandaDoc.Notification.Services;
 
 public interface IEmailService
 {
-    Task SendAsync(string to, string subject, string body);
+    // text is the plain version every mail client can show; html, when given, is the formatted one
+    Task SendAsync(string to, string subject, string text, string? html = null);
 }

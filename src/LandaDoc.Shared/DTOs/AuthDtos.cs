@@ -21,7 +21,9 @@ string? Gender,
 [StringLength(20)] string? PostalCode = null,
 [StringLength(50)] string? IdNumber = null,
 // Optional profile picture (ProfilePhoto), kept as the account's AvatarUrl
-[StringLength(LandaDoc.Shared.Models.ProfilePhoto.MaxLength)] string? PhotoDataUrl = null
+[StringLength(LandaDoc.Shared.Models.ProfilePhoto.MaxLength)] string? PhotoDataUrl = null,
+// The 6-digit code emailed by POST api/auth/email-code: proves the address is the person's own
+[RegularExpression(@"^\s*\d{6}\s*$")] string? EmailCode = null
 );
 
 public record RegisterDoctorRequest(
@@ -34,7 +36,18 @@ string? Phone,
 [StringLength(2)] string? Country = null,
 [StringLength(100)] string? Province = null,
 [StringLength(100)] string? City = null,
-[StringLength(20)] string? PostalCode = null
+[StringLength(20)] string? PostalCode = null,
+// The 6-digit code emailed by POST api/auth/email-code (see RegisterPatientRequest)
+[RegularExpression(@"^\s*\d{6}\s*$")] string? EmailCode = null
+);
+
+// Before an account is created, a 6-digit code is emailed to the address given, and registering
+// needs it back. FirstName greets the person in the email; Language ("fr" or "en") picks the
+// email's language (French when missing).
+public record EmailCodeRequest(
+    [Required, EmailAddress] string Email,
+    [StringLength(100)] string? FirstName = null,
+    [StringLength(2)] string? Language = null
 );
 
 // A doctor adds an assistant (see LandaDoc.Shared.Security.DoctorAssistants) with a first password
